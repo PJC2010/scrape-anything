@@ -1,7 +1,20 @@
 # HANDOFF — scrape-anything
 
-Last updated: M4 done (extraction upgrades + output pipeline). M1–M4 committed.
+Last updated: M4 done (`5ff2504`). M1–M4 committed and pushed.
 Read this first, then `PLAN.md` for the full roadmap.
+
+## Starting a new session
+
+Work in `/home/openclaw/projects/scrape-anything` and open with:
+
+> Read HANDOFF.md and PLAN.md, then continue the build at the next milestone
+> listed under "Immediate next steps" (currently M5: site adapters).
+
+Verify the baseline before changing anything:
+
+```bash
+micromamba run -n scrape python -m pytest -q   # expect 61 passed
+```
 
 ## What this project is
 
@@ -21,11 +34,11 @@ Architecture, milestone breakdown (M1–M7) and design rationale are in
   ladder + host memory + host quarantine), TOML config, `proxies` CLI action.
 - **M3 done** (`cf8e716`): browser tier via **Patchright** + managed Chrome
   for Testing (pinned 147), challenge-polling fetch with retries.
-- **M4 done** (see latest commit): readability-style body extraction
+- **M4 done** (`5ff2504`): readability-style body extraction
   (density scoring), structured table extraction, page media extraction,
   `--download-media`/`--media-dir`, JSONL/CSV writers with per-stream
   dedup (SQLite `docs` table, `(id, stream)` PK), URL-normalized doc ids.
-  All tests pass (61+).
+  All 61 tests pass.
 
 ## Environment quirks (READ BEFORE RUNNING ANYTHING)
 
