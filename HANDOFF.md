@@ -1,0 +1,119 @@
+# HANDOFF — scrape-anything
+
+Last updated: M3 in progress (browser tier working, needs final commit).
+Read this first, then `PLAN.md` for the full roadmap.
+
+## What this project is
+
+A ban-evading Python scraper: point it at any URL, get structured data.
+Architecture, milestone breakdown (M1–M7) and design rationale are in
+**PLAN.md** — follow it. The GitHub repo is `PJC2010/scrape-anything`
+(public, branch `master`, pushes work with the stored token).
+
+## Current state (verified)
+
+- **M1 done** (`d5259c8`): curl_cffi HTTP tier with Chrome TLS impersonation,
+  retries/backoff, ban+challenge detection, SQLite cache + host memory,
+  generic HTML extraction (JSON-LD/OG), CLI (`scrape <url>`, `doctor`,
+  `profiles`, `cache`).
+- **M2 done** (`2435575`): ProxyPool (rotation/health/quarantine/sticky
+  hosts), RateLimiter (per-host warm-up ramps), EscalationEngine (strategy
+  ladder + host memory + host quarantine), TOML config, `proxies` CLI action.
+- **M3 nearly done (UNCOMMITTED WORK IN TREE)**: browser tier via **Patchright**
+  + managed Chrome for Testing. All 48 tests pass. Needs commit.
+
+## Environment quirks (READ BEFORE RUNNING ANYTHING)
+
+1. **Python env**: there is NO system pip. Use the micromamba env named
+   `scrape` (Python 3.13):
+   ```bash
+   micromamba run -n scrape python -m pytest -q
+   micromamba run -n scrape scrape <args>
+   ```
+   Package installs: `micromamba run -n scrape python -m pip install -e ".[dev]"`.
+
+2. **`micromamba run` prints `{"log_history": []}` to stdout** after the real
+   output. It is micromamba noise, not our bug. When piping to a JSON parser,
+   use `json.JSONDecoder().raw_decode(...)` or write to a file with `-o`.
+
+3. **Chrome system libs live in the conda env**, not the OS (no sudo on this
+   box). `engine/browser.py::_ensure_library_path()` prepends
+   `sys.prefix/lib` to `LD_LIBRARY_PATH` before launch — keep that call.
+   Installed via micromamba: atk, at-spi2, libcups, alsa-lib, libgbm,
+   xorg-lib*, cairo, pango, libdrm, expat, glib, nspr, nss, libxkbcommon,
+   libxcb, fontconfig.
+
+4. **Fonts**: Chrome's renderer FATALs (`SkFontMgr_FontConfigInterface ...
+   Not implemented`) on text-heavy pages with no fonts installed. Fixed by
+   copying DejaVu/Ubuntu TTFs to `~/.local/share/fonts` + `fc-cache -f`.
+   If a future machine crashes on JS-heavy pages, check fonts first.
+
+5. **Chrome version pin**: `PINNED_CHROME_MAJOR = 147` in `engine/browser.py`.
+   nodriver broke on Chromium ≥148/≥156 (flat-mode CDP routing, issue #42);
+   we use Patchright now, but the pin keeps things reproducible. Managed
+   Chrome installs to `~/.local/share/scrape-anything/chrome/` via
+   `scrape browser --install`.
+
+6. **nodriver was abandoned** for the browser tier: its CDP websocket drops
+   deterministically on this box after attach (raw CDP with the identical
+   message sequence works fine — bug is inside nodriver). Don't go back
+   without re-running `tests/test_live.py`.
+
+7. **`pkill -f <pattern>` kills its own shell** if the pattern appears in the
+   bash -c command line (exit 143). Use `pkill -f "pat[t]ern"` style.
+
+8. **CLI is a single flat click command** (not a group): click's group parser
+   can't handle `scrape <url> --flag` ordering, so `cli.py` uses one command
+   with `allow_interspersed_args` and manually dispatches the action words
+   (`doctor`, `profiles`, `cache`, `proxies`, `browser`) found in the url
+   argument. Preserve this pattern when adding actions.
+
+## How to verify
+
+```bash
+micromamba run -n scrape python -m pytest -q          # 48 tests, ~5s
+micromamba run -n scrape python -m pytest -q -m live  # network tests
+micromamba run -n scrape scrape doctor
+micromamba run -n scrape scrape -v https://example.com
+```
+
+Key acceptance evidence so far:
+- nowsecure.nl: plain urllib → 403, curl_cffi tier → 200 (M1 claim).
+- quotes.toscrape.com 8-page crawl: 8/8 OK, zero bans, warm-up ramp visible (M2).
+- cloudflare.com via browser tier: 200, no challenge, 1.3MB rendered (M3).
+- **nowsecure.nl does NOT auto-resolve headless** (hard Turnstile demo; per
+  2026 benchmarks no tool does). Documented hard case, not a gate.
+
+## Immediate next steps (pick up here)
+
+1. **Commit the M3 work in the tree** (browser.py patchright rewrite, chrome
+   pin/install, tests, README). Suggested message: "M3: browser tier via
+   Patchright + managed Chrome; challenge-polling fetch with retries".
+2. **M4 — extraction pipeline upgrades**: readability-style body extraction
+   (score by text density), table extraction to rows, media download support
+   (`--download-media`), dedup by doc id, JSONL/CSV output writers.
+3. Then M5 site adapters (Reddit `.json`, X/twikit, yt-dlp, IG/TikTok
+   mobile APIs), M6 crawl mode + LLM extraction, M7 docs/polish.
+4. Optional cleanup: remove unused `asyncio` import refs if any linger in
+   browser.py; `scrape doctor` could also verify fonts/LD_LIBRARY_PATH.
+
+## File map
+
+```
+src/scrape_anything/
+  cli.py               # flat single-command CLI + action dispatch
+  config.py            # TOML + env config
+  db.py                # SQLite WAL: cache, host_memory
+  models.py            # ScrapedDoc schema
+  output.py            # rich rendering, JSON writer
+  engine/
+    fetcher.py         # curl_cffi tier, retries, ban detection, cache
+    fingerprints.py    # coherent identity profiles
+    proxies.py         # ProxyPool
+    ratelimit.py       # per-host adaptive delays
+    escalation.py      # strategy ladder engine (top of the stack)
+    browser.py         # Patchright tier + managed Chrome install
+  extract/pipeline.py  # generic HTML -> ScrapedDoc
+tests/                 # unit + live (pytest -m live)
+PLAN.md                # roadmap; HANDOFF.md  # this file
+```

@@ -8,7 +8,7 @@ from scrape_anything.engine import escalation as esc
 from scrape_anything.engine.fetcher import FetchResult
 
 
-def make_result(status=200, blocked=False, challenge=False, body=b"<html>ok</html>"):
+def make_result(status=200, blocked=False, challenge=False, body=b"<html>ok</html>", tier=1):
     return FetchResult(
         url="https://example.com/",
         status=status,
@@ -18,6 +18,7 @@ def make_result(status=200, blocked=False, challenge=False, body=b"<html>ok</htm
         elapsed=0.01,
         blocked=blocked,
         challenge=challenge,
+        tier=tier,
     )
 
 
@@ -58,7 +59,7 @@ def engine(tmp_path, monkeypatch):
     monkeypatch.setattr(esc.time, "sleep", lambda s: None)
     db = DB(tmp_path / "t.sqlite3")
     cfg = Config()
-    e = esc.EscalationEngine(config=cfg, db=db)
+    e = esc.EscalationEngine(config=cfg, db=db, use_browser=False)
     yield e
     esc.Fetcher = orig
     db.close()
@@ -130,6 +131,40 @@ def test_proxy_pool_used_when_configured(tmp_path):
     finally:
         esc.Fetcher = orig
         _time.sleep = orig_sleep
+
+
+class FakeBrowser:
+    def __init__(self, result=None):
+        self.calls: list[str] = []
+        self._result = result
+
+    def fetch(self, url):
+        self.calls.append(url)
+        return self._result if self._result is not None else make_result(tier=2)
+
+
+def test_browser_tier_used_after_http_blocked(engine):
+    FakeFetcher.script = [(lambda pn, pr: True, make_result(status=403, blocked=True))]
+    fb = FakeBrowser()
+    engine._browser = fb
+    engine.use_browser = True
+    r = engine.fetch("https://example.com/")
+    assert r.status == 200
+    assert r.tier == 2
+    assert fb.calls == ["https://example.com/"]
+    h = engine.db.host_get("example.com")
+    assert h["tier"] == 2
+    assert "browser" in (h["notes"] or "")
+
+
+def test_browser_tier_skipped_when_disabled(engine):
+    FakeFetcher.script = [(lambda pn, pr: True, make_result(status=403, blocked=True))]
+    fb = FakeBrowser()
+    engine._browser = fb
+    engine.use_browser = False
+    r = engine.fetch("https://example.com/")
+    assert r.status == 403
+    assert fb.calls == []
 
 
 def _calls(engine):

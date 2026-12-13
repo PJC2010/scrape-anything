@@ -51,6 +51,23 @@ def test_engine_sustained_fetch():
         e.close()
 
 
+def test_browser_tier_renders_cloudflare_protected_site():
+    """M3 acceptance: the real-browser tier fully renders a
+    Cloudflare-protected site (first run downloads Chrome for Testing).
+
+    Note: nowsecure.nl (the strict Turnstile demo) does NOT auto-resolve
+    headless — per 2026 benchmarks no tool auto-resolves it; it's kept as
+    a documented hard case, not an acceptance gate.
+    """
+    from scrape_anything.engine.browser import BrowserTier, looks_like_challenge
+
+    tier = BrowserTier(resolve_timeout=15.0)
+    r = tier.fetch("https://www.cloudflare.com/")
+    assert r.status == 200
+    assert not looks_like_challenge(r.text)
+    assert len(r.body) > 1000
+
+
 def test_challenge_detection_on_known_bot_page():
     """nowsecure.nl serves a Cloudflare-style challenge to bare clients;
     with impersonation it should resolve, and the detector flags if blocked."""

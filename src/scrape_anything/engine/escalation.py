@@ -13,7 +13,8 @@ the rate limiter and per-host memory (SQLite), so future runs start at the
 strategy that worked last time and quarantined hosts cool down instead of
 getting hammered.
 
-Browser tiers (nodriver/Camoufox) plug in here as higher tiers in M3.
+Browser tier (Patchright on real Chrome) plugs in here as the top tier (M3).
+Camoufox remains a planned fallback for hardened targets.
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ class Attempt:
     profile: str
     proxy: str | None
     label: str
+    kind: str = "http"  # "http" | "browser"
 
 
 class EscalationEngine:
@@ -59,6 +61,7 @@ class EscalationEngine:
         verbose: bool = False,
         retries: int = 2,
         timeout: float = 20.0,
+        use_browser: bool = True,
     ) -> None:
         self.config = config or load_config()
         if db is None:
@@ -70,6 +73,8 @@ class EscalationEngine:
         self.verbose = verbose
         self.retries = retries
         self.timeout = timeout
+        self.use_browser = use_browser
+        self._browser = None  # lazy BrowserTier
         self.pool = ProxyPool(self.config.proxies.urls)
         self.limiter = RateLimiter(
             start_delay=self.config.rate.start_delay,
@@ -81,15 +86,27 @@ class EscalationEngine:
 
     # -- strategy ladder ----------------------------------------------------
 
+    @property
+    def browser(self):
+        """Lazy BrowserTier (None if nodriver unavailable or disabled)."""
+        if not self.use_browser:
+            return None
+        if self._browser is None:
+            from .browser import BrowserTier
+
+            tier = BrowserTier()
+            self._browser = tier if tier.available else False
+        return self._browser or None
+
     def _strategies(self, preferred: str | None) -> list[Attempt]:
         seen: set[str] = set()
         attempts: list[Attempt] = []
 
-        def add(pname: str, proxy: str | None, label: str) -> None:
-            key = f"{pname}|{proxy}"
+        def add(pname: str, proxy: str | None, label: str, kind: str = "http") -> None:
+            key = f"{kind}|{pname}|{proxy}"
             if key not in seen and len(attempts) < self.max_attempts:
                 seen.add(key)
-                attempts.append(Attempt(pname, proxy, label))
+                attempts.append(Attempt(pname, proxy, label, kind))
 
         # warm-start: last known-good identity for this run is preferred
         primary = preferred or "chrome"
@@ -101,6 +118,10 @@ class EscalationEngine:
                 add(primary, self.pool.pick(None), "rotate-proxy")
             if len(attempts) < self.max_attempts:
                 add(fingerprints.random_profile().name, self.pool.pick(None), "rotate-both")
+
+        # browser tier: last resort, beyond the http ladder cap
+        if self.browser is not None:
+            attempts.append(Attempt("chrome", None, "browser-tier", kind="browser"))
         return attempts
 
     def _log(self, msg: str) -> None:
@@ -153,9 +174,12 @@ class EscalationEngine:
             self.limiter.wait(host)
             self._log(f"attempt {i + 1}/{len(attempts)}: {attempt.label} "
                       f"(profile={attempt.profile}, proxy={attempt.proxy or 'direct'})")
-            fetcher = self._fetcher_for(attempt.profile, attempt.proxy, use_cache, self.config.cache.ttl)
             try:
-                result = fetcher.get(url, proxy=attempt.proxy)
+                if attempt.kind == "browser":
+                    result = self.browser.fetch(url)
+                else:
+                    fetcher = self._fetcher_for(attempt.profile, attempt.proxy, use_cache, self.config.cache.ttl)
+                    result = fetcher.get(url, proxy=attempt.proxy)
             except Exception as e:  # noqa: BLE001
                 self._log(f"  error: {e}")
                 self.pool.record(attempt.proxy, ok=False)
@@ -169,8 +193,11 @@ class EscalationEngine:
 
             if good:
                 if self.db is not None:
-                    self.db.host_record_ok(host, tier=1)
-                    self.db.host_set_note(host, f"profile={attempt.profile};proxy={'direct' if not attempt.proxy else 'pool'}")
+                    self.db.host_record_ok(host, tier=result.tier)
+                    self.db.host_set_note(
+                        host,
+                        f"profile={attempt.profile};proxy={'direct' if not attempt.proxy else 'pool'};kind={attempt.kind}",
+                    )
                 self._log(f"  ok: status={result.status} via {attempt.label}")
                 return result
 

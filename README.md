@@ -4,8 +4,11 @@ Ban-evading, all-encompassing Python scraper: point it at any URL and get
 structured data — web pages, articles, and (as adapters land) social media
 posts from Reddit, X, YouTube, Instagram, TikTok and more.
 
-> **Status:** M1 of the [build plan](PLAN.md) — HTTP tier with browser TLS
-> impersonation, retries, caching and generic extraction.
+> **Status:** M1–M3 of the [build plan](PLAN.md) — HTTP tier with browser TLS
+> impersonation, proxy pool + adaptive rate limiting + escalation engine, and
+> a Patchright browser tier for JS-challenge sites.
+>
+> See [HANDOFF.md](HANDOFF.md) for the environment setup and current state.
 
 ## Install
 
@@ -41,4 +44,12 @@ stealth-browser escalation tiers, and per-platform adapters.
 pip install -e ".[dev]"
 pytest                # unit tests
 pytest -m live        # live network tests
+```
+
+The browser tier needs Patchright and a Chrome binary:
+
+```bash
+pip install -e ".[browser]"
+scrape browser --install   # managed Chrome for Testing (~150MB)
+scrape doctor              # verify everything
 ```

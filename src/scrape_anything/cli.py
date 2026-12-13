@@ -33,7 +33,7 @@ app = typer.Typer(
     context_settings={"allow_interspersed_args": True, "help_option_names": ["-h", "--help"]},
 )
 
-_ACTIONS = ("doctor", "profiles", "cache", "proxies")
+_ACTIONS = ("doctor", "profiles", "cache", "proxies", "browser")
 
 
 @app.command(context_settings={"allow_interspersed_args": True})
@@ -52,7 +52,9 @@ def main(
     proxy: Optional[str] = typer.Option(None, help="Proxy URL, e.g. http://user:pass@host:port"),
     max_text: int = typer.Option(4000, help="Truncate displayed text to N chars"),
     verbose: bool = typer.Option(False, "-v", "--verbose", help="Show escalation attempts"),
+    no_browser: bool = typer.Option(False, "--no-browser", help="Skip the browser escalation tier"),
     clear: bool = typer.Option(False, "--clear", hidden=True, help="With `cache`: clear it"),
+    install: bool = typer.Option(False, "--install", hidden=True, help="With `browser`: install Chrome"),
 ) -> None:
     """Fetch a URL and extract structured data from it."""
     argv = sys.argv[1:]
@@ -63,13 +65,15 @@ def main(
             _profiles()
         elif url == "proxies":
             _proxies()
+        elif url == "browser":
+            _browser_action(install=install or ("--install" in argv))
         else:  # cache
             _cache(clear=("--clear" in argv) or clear)
         raise typer.Exit()
     if url is None:
         console.print(ctx.get_help())
         raise typer.Exit()
-    _run_scrape(url, impersonate, json_out, raw, output, timeout, retries, use_cache, proxy, max_text, verbose)
+    _run_scrape(url, impersonate, json_out, raw, output, timeout, retries, use_cache, proxy, max_text, verbose, no_browser)
 
 
 def _run_scrape(
@@ -84,6 +88,7 @@ def _run_scrape(
     proxy: Optional[str],
     max_text: int,
     verbose: bool,
+    no_browser: bool,
 ) -> None:
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
@@ -91,7 +96,10 @@ def _run_scrape(
     config = load_config()
     if proxy:  # explicit --proxy wins over config pool
         config.proxies.urls = [proxy]
-    engine = EscalationEngine(config=config, verbose=verbose, retries=retries, timeout=timeout)
+    engine = EscalationEngine(
+        config=config, verbose=verbose, retries=retries, timeout=timeout,
+        use_browser=not no_browser,
+    )
     try:
         with console.status(f"[bold]fetching {url}[/bold] (impersonate={impersonate})"):
             result = engine.fetch(url, impersonate=impersonate, use_cache=use_cache)
@@ -139,6 +147,26 @@ def _run_scrape(
             )
 
     raise typer.Exit(0 if 200 <= result.status < 300 else 1)
+
+
+def _browser_action(install: bool) -> None:
+    from .engine.browser import find_chrome, install_chrome
+
+    path = find_chrome()
+    if path and not install:
+        console.print(f"[green]✓[/green] chrome: {path}")
+        raise typer.Exit()
+    if path and install:
+        console.print(f"[dim]already installed: {path} (delete to reinstall)[/dim]")
+        raise typer.Exit()
+    if not install:
+        console.print(
+            "[yellow]![/yellow] no Chrome found — run "
+            "[bold]scrape browser --install[/bold] (~170MB download)"
+        )
+        raise typer.Exit(1)
+    install_chrome(progress=lambda m: console.print(f"[dim]{m}[/dim]"))
+    console.print("[green]✓[/green] installed — verify with [bold]scrape doctor[/bold]")
 
 
 def _cache(clear: bool) -> None:
@@ -219,6 +247,21 @@ def _doctor() -> None:
         )
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]![/yellow] live TLS check failed (offline?): {e}")
+    try:
+        import patchright  # noqa: F401
+
+        from .engine.browser import find_chrome
+
+        chrome = find_chrome()
+        if chrome:
+            console.print(f"[green]✓[/green] browser tier: patchright + chrome ({chrome})")
+        else:
+            console.print(
+                "[yellow]![/yellow] browser tier: patchright ok but no Chrome "
+                "(run `scrape browser --install`)"
+            )
+    except ImportError:
+        console.print("[yellow]![/yellow] browser tier: patchright not installed (pip install patchright)")
     raise typer.Exit(0 if ok else 1)
 
 

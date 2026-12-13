@@ -16,6 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+browser = ["patchright>=1.40"]
 dev = ["pytest>=8", "pytest-httpbin"]
 
 [project.scripts]
