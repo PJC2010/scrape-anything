@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "scrape-anything"
+version = "0.1.0"
+description = "Ban-evading, all-encompassing scraper: any site, any data, up to social media posts"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "curl_cffi>=0.7",
+    "typer>=0.12",
+    "rich>=13.0",
+    "selectolax>=0.3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-httpbin"]
+
+[project.scripts]
+scrape = "scrape_anything.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/scrape_anything"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["live: tests that hit the network"]

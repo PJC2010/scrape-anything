@@ -1,0 +1,186 @@
+"""Scrape-Anything CLI.
+
+    scrape <url>                 fetch + extract, pretty output
+    scrape <url> --json          normalized JSON document
+    scrape <url> --raw           raw response body
+    scrape doctor                environment / fingerprint checks
+    scrape profiles              list browser identity profiles
+    scrape cache [--clear]       inspect / clear the response cache
+
+Implemented as one flat command (click groups choke on `url --flag`
+ordering), with manual dispatch for the built-in actions.
+"""
+
+from __future__ import annotations
+
+import sys
+from typing import Optional
+
+import typer
+from rich.console import Console
+
+from . import __version__
+from .db import DB
+from .engine.fetcher import Fetcher
+from .engine import fingerprints
+from .extract import extract_html
+from .output import console, render_doc, write_json
+
+app = typer.Typer(
+    add_completion=False,
+    no_args_is_help=False,
+    context_settings={"allow_interspersed_args": True, "help_option_names": ["-h", "--help"]},
+)
+
+_ACTIONS = ("doctor", "profiles", "cache")
+
+
+@app.command(context_settings={"allow_interspersed_args": True})
+def main(
+    ctx: typer.Context,
+    url: Optional[str] = typer.Argument(None, help="URL or host to scrape, or: doctor | profiles | cache"),
+    impersonate: str = typer.Option(
+        "chrome", help="Browser identity to impersonate (chrome, safari, edge101, ...)"
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Emit normalized JSON document"),
+    raw: bool = typer.Option(False, "--raw", help="Print raw response body"),
+    output: Optional[str] = typer.Option(None, "-o", "--out", help="Write JSON to file"),
+    timeout: float = typer.Option(20.0, help="Per-request timeout (seconds)"),
+    retries: int = typer.Option(3, min=1, max=10, help="Max attempts per request"),
+    use_cache: bool = typer.Option(True, "--cache/--no-cache", help="Use local response cache"),
+    proxy: Optional[str] = typer.Option(None, help="Proxy URL, e.g. http://user:pass@host:port"),
+    max_text: int = typer.Option(4000, help="Truncate displayed text to N chars"),
+    clear: bool = typer.Option(False, "--clear", hidden=True, help="With `cache`: clear it"),
+) -> None:
+    """Fetch a URL and extract structured data from it."""
+    argv = sys.argv[1:]
+    if url in _ACTIONS:
+        if url == "doctor":
+            _doctor()
+        elif url == "profiles":
+            _profiles()
+        else:  # cache
+            _cache(clear=("--clear" in argv) or clear)
+        raise typer.Exit()
+    if url is None:
+        console.print(ctx.get_help())
+        raise typer.Exit()
+    _run_scrape(url, impersonate, json_out, raw, output, timeout, retries, use_cache, proxy, max_text)
+
+
+def _run_scrape(
+    url: str,
+    impersonate: str,
+    json_out: bool,
+    raw: bool,
+    output: Optional[str],
+    timeout: float,
+    retries: int,
+    use_cache: bool,
+    proxy: Optional[str],
+    max_text: int,
+) -> None:
+    if not url.startswith(("http://", "https://")):
+        url = "https://" + url
+
+    fetcher = Fetcher(
+        profile=fingerprints.profile(impersonate),
+        timeout=timeout,
+        retries=retries,
+        use_cache=use_cache,
+        proxy=proxy,
+    )
+    try:
+        with console.status(f"[bold]fetching {url}[/bold] (impersonate={impersonate})"):
+            result = fetcher.get(url)
+    finally:
+        fetcher.close()
+
+    if raw:
+        console.print(result.text, markup=False)
+        raise typer.Exit(0 if 200 <= result.status < 300 else 1)
+
+    ctype = result.content_type
+    if "html" not in ctype and "xml" not in ctype and ctype:
+        # Non-HTML: emit as-is with metadata
+        write_json(
+            {
+                "url": result.final_url,
+                "status": result.status,
+                "content_type": ctype,
+                "bytes": len(result.body),
+                "blocked": result.blocked,
+                "challenge": result.challenge,
+                "body": result.text if len(result.body) < 1_000_000 else None,
+            },
+            output,
+        )
+        raise typer.Exit(0 if 200 <= result.status < 300 else 1)
+
+    doc = extract_html(result.text, url=result.final_url, status=result.status)
+    doc.tier_used = result.tier
+
+    if json_out or output:
+        write_json(doc, output)
+    else:
+        render_doc(doc, max_text=max_text)
+        if result.blocked or result.challenge:
+            console.print(
+                "[yellow]⚠ target appears to be blocking/challenging this tier — "
+                "escalation tiers arrive in M2/M3[/yellow]"
+            )
+
+    raise typer.Exit(0 if 200 <= result.status < 300 else 1)
+
+
+def _cache(clear: bool) -> None:
+    with DB() as db:
+        if clear:
+            n = db.cache_clear()
+            console.print(f"[green]cleared[/green] {n} cached entries")
+        else:
+            n = db._conn.execute("SELECT COUNT(*) FROM cache").fetchone()[0]
+            console.print(f"cache entries: {n}  (db: {db.path})")
+
+
+def _profiles() -> None:
+    for p in fingerprints.all_profiles():
+        console.print(f"{p.name:<16} impersonate={p.impersonate}")
+
+
+def _doctor() -> None:
+    ok = True
+    console.print(f"[bold]scrape-anything {__version__}[/bold]")
+    try:
+        import curl_cffi
+
+        console.print(f"[green]✓[/green] curl_cffi {curl_cffi.__version__}")
+    except ImportError as e:
+        console.print(f"[red]✗[/red] curl_cffi missing: {e}")
+        ok = False
+    try:
+        with DB() as db:
+            console.print(f"[green]✓[/green] state db: {db.path}")
+    except OSError as e:
+        console.print(f"[red]✗[/red] state db: {e}")
+        ok = False
+    # Live impersonation check against a TLS-echo endpoint
+    try:
+        from curl_cffi import requests as cf
+
+        r = cf.get("https://tls.peet.ws/api/all", impersonate="chrome", timeout=15)
+        data = r.json()
+        ja3 = data.get("tls", {}).get("ja3", "?")
+        ua = data.get("user_agent", "?")
+        if isinstance(ua, dict):
+            ua = ua.get("string", "?")
+        console.print(
+            f"[green]✓[/green] live TLS impersonation ok (ja3={str(ja3)[:12]}…, ua={str(ua)[:40]}…)"
+        )
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[yellow]![/yellow] live TLS check failed (offline?): {e}")
+    raise typer.Exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    app()
