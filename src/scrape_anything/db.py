@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS cache (
     headers    TEXT,           -- JSON of selected response headers
     body       BLOB,
     fetched_at REAL NOT NULL,
-    hits       INTEGER NOT NULL DEFAULT 1
+    hits       INTEGER NOT NULL DEFAULT 1,
+    final_url  TEXT
 );
 CREATE TABLE IF NOT EXISTS host_memory (
     host        TEXT PRIMARY KEY,
@@ -35,6 +36,18 @@ CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT
 );
+CREATE TABLE IF NOT EXISTS docs (
+    id         TEXT NOT NULL,
+    stream     TEXT NOT NULL DEFAULT 'default',
+    url        TEXT NOT NULL,
+    kind       TEXT,
+    platform   TEXT,
+    title      TEXT,
+    host       TEXT,
+    scraped_at REAL NOT NULL,
+    PRIMARY KEY (id, stream)
+);
+CREATE INDEX IF NOT EXISTS idx_docs_host ON docs(host);
 CREATE INDEX IF NOT EXISTS idx_cache_fetched ON cache(fetched_at);
 """
 
@@ -58,8 +71,21 @@ class DB:
         self._conn = sqlite3.connect(self.path, timeout=30)
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA synchronous=NORMAL")
+        self._migrate()
         self._conn.executescript(SCHEMA)
         self._conn.commit()
+
+    def _migrate(self) -> None:
+        """Pre-stream docs table -> per-(id, stream) primary key;
+        cache table gains final_url."""
+        cols = [r[1] for r in self._conn.execute("PRAGMA table_info(docs)")]
+        if cols and "stream" not in cols:
+            self._conn.execute("DROP TABLE docs")
+            self._conn.commit()
+        cache_cols = [r[1] for r in self._conn.execute("PRAGMA table_info(cache)")]
+        if cache_cols and "final_url" not in cache_cols:
+            self._conn.execute("ALTER TABLE cache ADD COLUMN final_url TEXT")
+            self._conn.commit()
 
     def close(self) -> None:
         self._conn.close()
@@ -89,6 +115,9 @@ class DB:
         self._conn.commit()
         import json
 
+        final_url_row = self._conn.execute(
+            "SELECT final_url FROM cache WHERE cache_key = ?", (cache_key,)
+        ).fetchone()
         return {
             "url": url,
             "status": status,
@@ -96,6 +125,7 @@ class DB:
             "headers": json.loads(headers or "{}"),
             "body": body,
             "fetched_at": fetched_at,
+            "final_url": (final_url_row[0] if final_url_row else None) or url,
         }
 
     def cache_put(
@@ -106,14 +136,16 @@ class DB:
         content_type: str | None,
         headers: dict,
         body: bytes,
+        final_url: str | None = None,
     ) -> None:
         import json
 
         self._conn.execute(
             "INSERT OR REPLACE INTO cache "
-            "(cache_key, url, status, content_type, headers, body, fetched_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (cache_key, url, status, content_type, json.dumps(headers), body, time.time()),
+            "(cache_key, url, status, content_type, headers, body, fetched_at, final_url) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (cache_key, url, status, content_type, json.dumps(headers), body,
+             time.time(), final_url or url),
         )
         self._conn.commit()
 
@@ -155,6 +187,25 @@ class DB:
             (host, now),
         )
         self._conn.commit()
+
+    # -- document store (dedup) --------------------------------------------
+
+    def doc_add(self, doc_id: str, url: str, kind: str | None, platform: str | None,
+                title: str | None, host: str | None, stream: str = "default") -> bool:
+        """Record a scraped document in a stream. Returns False if already seen."""
+        cur = self._conn.execute(
+            "INSERT OR IGNORE INTO docs (id, stream, url, kind, platform, title, host, scraped_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (doc_id, stream, url, kind, platform, title, host, time.time()),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def doc_seen(self, doc_id: str, stream: str = "default") -> bool:
+        row = self._conn.execute(
+            "SELECT 1 FROM docs WHERE id = ? AND stream = ?", (doc_id, stream)
+        ).fetchone()
+        return row is not None
 
     def host_set_note(self, host: str, note: str) -> None:
         self._conn.execute(

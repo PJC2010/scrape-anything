@@ -1,8 +1,9 @@
-"""Generic HTML extraction pipeline (M1 version).
+"""Generic HTML extraction pipeline (M4 version).
 
 Order of attack (cheapest/most reliable first, per PLAN.md §4):
   1. structured-data sniffing: JSON-LD, OpenGraph, <title>
-  2. generic body/text extraction via selectolax
+  2. readability-style body extraction (text-density scoring)
+  3. table + media extraction
 Site-specific adapters (M5) slot in before step 2.
 """
 
@@ -50,6 +51,115 @@ def _jsonld_blocks(parser: HTMLParser) -> list[dict]:
     return out
 
 
+_BODY_SELECTORS = (
+    "article, main, [role=main], "
+    "#content, #main, .content, .main, .post, .article, .entry-content, .post-content, "
+    ".article-body, .article__body, .story-body, .td-post-content, "
+    "section, div"
+)
+
+
+def body_text(html: str) -> str | None:
+    """Readability-style main-body extraction.
+
+    Scores candidate containers by text length minus link-text weight
+    (boilerplate is link-heavy), prefers semantically-named containers,
+    and returns None when nothing looks like an article body.
+    """
+    parser = HTMLParser(html)
+    best_node = None
+    best_score = 0.0
+    for node in parser.css(_BODY_SELECTORS):
+        try:
+            text = node.text(deep=True, separator=" ") or ""
+        except TypeError:
+            text = node.text(strip=True) or ""
+        text = re.sub(r"\s+", " ", text).strip()
+        if len(text) < 120:
+            continue
+        link_text_len = 0
+        for a in node.css("a"):
+            try:
+                link_text_len += len(a.text(strip=True) or "")
+            except Exception:  # noqa: BLE001
+                pass
+        score = len(text) - 3 * min(link_text_len, len(text))
+        # semantic bonus: prefer real content containers
+        attrs = " ".join(
+            f"{k}={v}" for k, v in (node.attributes or {}).items()
+        ).lower()
+        if node.tag in ("article", "main") or "role=main" in attrs:
+            score *= 1.5
+        elif any(tok in attrs for tok in ("content", "post", "article", "entry", "story", "body")):
+            score *= 1.25
+        if score > best_score:
+            best_score = score
+            best_node = node
+    if best_node is None or best_score < 150:
+        return None
+    try:
+        node_html = best_node.html
+    except Exception:  # noqa: BLE001
+        return None
+    if not node_html:
+        return None
+    return extract_text(node_html)
+
+
+def extract_tables(parser: HTMLParser, max_tables: int = 5, max_rows: int = 100) -> list[list[list[str]]]:
+    """Extract <table> elements as lists of rows of cell strings."""
+    out: list[list[list[str]]] = []
+    for table in parser.css("table")[:max_tables]:
+        rows: list[list[str]] = []
+        for tr in table.css("tr")[:max_rows]:
+            cells: list[str] = []
+            for cell in tr.css("th, td"):
+                try:
+                    cells.append(re.sub(r"\s+", " ", cell.text(strip=True) or "").strip())
+                except Exception:  # noqa: BLE001
+                    cells.append("")
+            if any(cells):
+                rows.append(cells)
+        if rows:
+            out.append(rows)
+    return out
+
+
+def extract_media(parser: HTMLParser, base_url: str, limit: int = 50) -> list[Media]:
+    """Collect <img>/<video>/<audio>/<source> media URLs as absolute links."""
+    media: list[Media] = []
+    seen: set[str] = set()
+
+    def add(mtype: str, raw: str | None) -> None:
+        if not raw or not raw.strip():
+            return
+        raw = raw.strip()
+        if raw.startswith("data:"):
+            return
+        url = urljoin(base_url, raw) if base_url else raw
+        if url in seen or not url.startswith(("http://", "https://")):
+            return
+        seen.add(url)
+        media.append(Media(type=mtype, url=url))
+
+    for img in parser.css("img")[:limit]:
+        src = img.attributes.get("src") or ""
+        if not src:
+            srcset = img.attributes.get("srcset") or ""
+            if srcset:
+                src = srcset.split(",")[0].split()[0]
+        add("image", src)
+    for v in parser.css("video"): 
+        add("video", v.attributes.get("src"))
+        for s in v.css("source"):
+            add("video", s.attributes.get("src"))
+    for a in parser.css("audio"):
+        add("audio", a.attributes.get("src"))
+        for s in a.css("source"):
+            add("audio", s.attributes.get("src"))
+    return media[:limit]
+
+
 def extract_text(html: str) -> str:
     """Extract readable text: strip script/style/nav blocks, collapse whitespace."""
     cleaned = html
@@ -93,12 +203,13 @@ def extract_html(html: str, url: str = "", status: int = 200) -> ScrapedDoc:
     description = _meta(parser, "og:description", "twitter:description", "description")
     og_type = _meta(parser, "og:type")
 
+    body = body_text(html) if html else None
     doc = ScrapedDoc(
         url=url,
         host=host or "",
         kind="article" if og_type in ("article", "article:author") else "page",
         title=title,
-        text=extract_text(html) if html else None,
+        text=body if body else (extract_text(html) if html else None),
         extra={"description": description} if description else {},
         tier_used=1,
     )
@@ -123,10 +234,14 @@ def extract_html(html: str, url: str = "", status: int = 200) -> ScrapedDoc:
                 if isinstance(date, str):
                     doc.published_at = date
 
-    # OpenGraph image
+    # OpenGraph image (first media slot, deduped against page media below)
     og_image = _meta(parser, "og:image", "twitter:image")
+    page_media = extract_media(parser, url) if url else []
     if og_image:
-        doc.media.append(Media(type="image", url=urljoin(url, og_image) if url else og_image))
+        og_url = urljoin(url, og_image) if url else og_image
+        if not any(m.url == og_url for m in page_media):
+            doc.media.insert(0, Media(type="image", url=og_url))
+    doc.media.extend(page_media)
 
     # Internal + notable external links
     seen: set[str] = set()
@@ -140,9 +255,10 @@ def extract_html(html: str, url: str = "", status: int = 200) -> ScrapedDoc:
         seen.add(absolute)
     doc.links = sorted(seen)[:200]
 
-    # Tables
-    tables = parser.css("table")
+    # Tables (structured rows, capped)
+    tables = extract_tables(parser)
     if tables:
+        doc.extra["tables"] = tables
         doc.extra["table_count"] = len(tables)
 
     return doc

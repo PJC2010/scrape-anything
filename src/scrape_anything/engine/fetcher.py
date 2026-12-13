@@ -149,7 +149,7 @@ class Fetcher:
                     status=cached["status"],
                     body=cached["body"],
                     headers=cached["headers"],
-                    final_url=url,
+                    final_url=cached.get("final_url") or url,
                     elapsed=0.0,
                     from_cache=True,
                     tier=1,
@@ -199,7 +199,10 @@ class Fetcher:
                             for k in ("content-type", "etag", "last-modified", "date")
                             if k in headers
                         }
-                        self.db.cache_put(ck, url, result.status, result.content_type, keep, body)
+                        self.db.cache_put(
+                            ck, url, result.status, result.content_type, keep, body,
+                            final_url=result.final_url,
+                        )
                 return result
             except Exception as e:  # noqa: BLE001 — network layer raises many types
                 last_err = e

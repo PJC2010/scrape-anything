@@ -1,1 +1,7 @@
-from .pipeline import extract_html, extract_text  # noqa: F401
+from .pipeline import (  # noqa: F401
+    body_text,
+    extract_html,
+    extract_media,
+    extract_tables,
+    extract_text,
+)

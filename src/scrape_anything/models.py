@@ -37,7 +37,12 @@ class ScrapedDoc:
 
     @property
     def id(self) -> str:
-        basis = f"{self.url}|{self.title or ''}|{(self.text or '')[:500]}"
+        # normalize: trailing slash and host case are not identity
+        norm_url = self.url.rstrip("/")
+        if "://" in norm_url:
+            scheme, rest = norm_url.split("://", 1)
+            norm_url = f"{scheme}://{rest.lower()}"
+        basis = f"{norm_url}|{self.title or ''}|{(self.text or '')[:500]}"
         return hashlib.sha256(basis.encode()).hexdigest()[:16]
 
     def to_dict(self) -> dict[str, Any]:

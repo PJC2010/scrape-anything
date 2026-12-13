@@ -25,7 +25,7 @@ from .db import DB
 from .engine.escalation import EscalationEngine, HostQuarantined
 from .engine import fingerprints
 from .extract import extract_html
-from .output import console, render_doc, write_json
+from .output import console, download_media, render_doc, write_csv, write_json, write_jsonl
 
 app = typer.Typer(
     add_completion=False,
@@ -53,6 +53,10 @@ def main(
     max_text: int = typer.Option(4000, help="Truncate displayed text to N chars"),
     verbose: bool = typer.Option(False, "-v", "--verbose", help="Show escalation attempts"),
     no_browser: bool = typer.Option(False, "--no-browser", help="Skip the browser escalation tier"),
+    jsonl: Optional[str] = typer.Option(None, "--jsonl", help="Append result as a JSON line to FILE (deduped by id)"),
+    csv_out: Optional[str] = typer.Option(None, "--csv", help="Append result row to CSV FILE"),
+    media_dir: Optional[str] = typer.Option(None, "--media-dir", help="Download page media into DIR (implies --download-media)"),
+    download_media_flag: bool = typer.Option(False, "--download-media", help="Download page media into ./media/<host>/"),
     clear: bool = typer.Option(False, "--clear", hidden=True, help="With `cache`: clear it"),
     install: bool = typer.Option(False, "--install", hidden=True, help="With `browser`: install Chrome"),
 ) -> None:
@@ -73,7 +77,11 @@ def main(
     if url is None:
         console.print(ctx.get_help())
         raise typer.Exit()
-    _run_scrape(url, impersonate, json_out, raw, output, timeout, retries, use_cache, proxy, max_text, verbose, no_browser)
+    _run_scrape(
+        url, impersonate, json_out, raw, output, timeout, retries, use_cache,
+        proxy, max_text, verbose, no_browser,
+        jsonl, csv_out, media_dir, download_media_flag,
+    )
 
 
 def _run_scrape(
@@ -89,6 +97,10 @@ def _run_scrape(
     max_text: int,
     verbose: bool,
     no_browser: bool,
+    jsonl: Optional[str],
+    csv_out: Optional[str],
+    media_dir: Optional[str],
+    download_media_flag: bool,
 ) -> None:
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
@@ -136,15 +148,34 @@ def _run_scrape(
     doc = extract_html(result.text, url=result.final_url, status=result.status)
     doc.tier_used = result.tier
 
+    # structured outputs
+    if media_dir is None and download_media_flag:
+        media_dir = f"media/{doc.host}"
+    if media_dir:
+        n = download_media(doc, media_dir)
+        console.print(f"[green]media:[/green] downloaded {n} file(s) to {media_dir}/")
+    if jsonl:
+        with DB() as db:
+            if write_jsonl(doc, jsonl, db=db):
+                console.print(f"[green]appended[/green] {jsonl}")
+            else:
+                console.print(f"[dim]duplicate (id {doc.id}) — skipped {jsonl}[/dim]")
+    if csv_out:
+        with DB() as db:
+            n = write_csv([doc], csv_out, db=db)
+            console.print(
+                f"[green]appended[/green] {csv_out}" if n else f"[dim]duplicate — skipped[/dim]"
+            )
+
     if json_out or output:
         write_json(doc, output)
-    else:
+    if not (json_out or output or jsonl or csv_out):
         render_doc(doc, max_text=max_text)
-        if result.blocked or result.challenge:
-            console.print(
-                "[yellow]⚠ target appears to be blocking/challenging this tier — "
-                "escalation tiers arrive in M2/M3[/yellow]"
-            )
+    if result.blocked or result.challenge:
+        console.print(
+            "[yellow]⚠ target blocked/challenged every escalation tier "
+            "(http → proxies → browser); try --no-cache or a proxy via config[/yellow]"
+        )
 
     raise typer.Exit(0 if 200 <= result.status < 300 else 1)
 

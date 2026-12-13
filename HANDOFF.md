@@ -1,6 +1,6 @@
 # HANDOFF — scrape-anything
 
-Last updated: M3 in progress (browser tier working, needs final commit).
+Last updated: M4 done (extraction upgrades + output pipeline). M1–M4 committed.
 Read this first, then `PLAN.md` for the full roadmap.
 
 ## What this project is
@@ -19,8 +19,13 @@ Architecture, milestone breakdown (M1–M7) and design rationale are in
 - **M2 done** (`2435575`): ProxyPool (rotation/health/quarantine/sticky
   hosts), RateLimiter (per-host warm-up ramps), EscalationEngine (strategy
   ladder + host memory + host quarantine), TOML config, `proxies` CLI action.
-- **M3 nearly done (UNCOMMITTED WORK IN TREE)**: browser tier via **Patchright**
-  + managed Chrome for Testing. All 48 tests pass. Needs commit.
+- **M3 done** (`cf8e716`): browser tier via **Patchright** + managed Chrome
+  for Testing (pinned 147), challenge-polling fetch with retries.
+- **M4 done** (see latest commit): readability-style body extraction
+  (density scoring), structured table extraction, page media extraction,
+  `--download-media`/`--media-dir`, JSONL/CSV writers with per-stream
+  dedup (SQLite `docs` table, `(id, stream)` PK), URL-normalized doc ids.
+  All tests pass (61+).
 
 ## Environment quirks (READ BEFORE RUNNING ANYTHING)
 
@@ -86,16 +91,16 @@ Key acceptance evidence so far:
 
 ## Immediate next steps (pick up here)
 
-1. **Commit the M3 work in the tree** (browser.py patchright rewrite, chrome
-   pin/install, tests, README). Suggested message: "M3: browser tier via
-   Patchright + managed Chrome; challenge-polling fetch with retries".
-2. **M4 — extraction pipeline upgrades**: readability-style body extraction
-   (score by text density), table extraction to rows, media download support
-   (`--download-media`), dedup by doc id, JSONL/CSV output writers.
-3. Then M5 site adapters (Reddit `.json`, X/twikit, yt-dlp, IG/TikTok
-   mobile APIs), M6 crawl mode + LLM extraction, M7 docs/polish.
-4. Optional cleanup: remove unused `asyncio` import refs if any linger in
-   browser.py; `scrape doctor` could also verify fonts/LD_LIBRARY_PATH.
+1. **M5 — site adapters**: implement the adapter interface
+   (`adapters/base.py` + registry) and the first platforms: Reddit
+   (public `.json` API), YouTube (yt-dlp `--dump-json`), X/Twitter
+   (guest-token GraphQL or twikit), Instagram/TikTok (mobile-web internals),
+   Bluesky (public XRPC). Adapters slot into `_run_scrape` before generic
+   extraction when the URL matches their patterns.
+2. Then M6 (crawl mode + LLM extraction + recipe auto-healing) and
+   M7 (docs, packaging, CI).
+3. Optional cleanup: `scrape doctor` could also verify fonts/LD_LIBRARY_PATH;
+   a warm browser pool would speed up repeated browser-tier fetches.
 
 ## File map
 
