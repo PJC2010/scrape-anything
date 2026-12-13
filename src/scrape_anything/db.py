@@ -156,6 +156,12 @@ class DB:
         )
         self._conn.commit()
 
+    def host_set_note(self, host: str, note: str) -> None:
+        self._conn.execute(
+            "UPDATE host_memory SET notes = ? WHERE host = ?", (note, host)
+        )
+        self._conn.commit()
+
     def host_get(self, host: str) -> dict | None:
         row = self._conn.execute(
             "SELECT host, tier, notes, success_rate, last_ok_at, last_fail_at, "

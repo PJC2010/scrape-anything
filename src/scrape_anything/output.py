@@ -42,8 +42,9 @@ def render_doc(doc: ScrapedDoc, raw: bool = False, max_text: int = 4000) -> None
             console.print(f"[dim]  {m.type}: {m.url}[/dim]")
 
 
-def write_json(doc: ScrapedDoc, path: str | None = None) -> None:
-    data = json.dumps(doc.to_dict(), indent=2, ensure_ascii=False)
+def write_json(doc: "ScrapedDoc | dict", path: str | None = None) -> None:
+    payload = doc.to_dict() if isinstance(doc, ScrapedDoc) else doc
+    data = json.dumps(payload, indent=2, ensure_ascii=False)
     if path:
         Path(path).write_text(data + "\n", encoding="utf-8")
         console.print(f"[green]wrote[/green] {path}")

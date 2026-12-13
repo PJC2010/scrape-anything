@@ -20,8 +20,9 @@ import typer
 from rich.console import Console
 
 from . import __version__
+from .config import load_config
 from .db import DB
-from .engine.fetcher import Fetcher
+from .engine.escalation import EscalationEngine, HostQuarantined
 from .engine import fingerprints
 from .extract import extract_html
 from .output import console, render_doc, write_json
@@ -32,7 +33,7 @@ app = typer.Typer(
     context_settings={"allow_interspersed_args": True, "help_option_names": ["-h", "--help"]},
 )
 
-_ACTIONS = ("doctor", "profiles", "cache")
+_ACTIONS = ("doctor", "profiles", "cache", "proxies")
 
 
 @app.command(context_settings={"allow_interspersed_args": True})
@@ -50,6 +51,7 @@ def main(
     use_cache: bool = typer.Option(True, "--cache/--no-cache", help="Use local response cache"),
     proxy: Optional[str] = typer.Option(None, help="Proxy URL, e.g. http://user:pass@host:port"),
     max_text: int = typer.Option(4000, help="Truncate displayed text to N chars"),
+    verbose: bool = typer.Option(False, "-v", "--verbose", help="Show escalation attempts"),
     clear: bool = typer.Option(False, "--clear", hidden=True, help="With `cache`: clear it"),
 ) -> None:
     """Fetch a URL and extract structured data from it."""
@@ -59,13 +61,15 @@ def main(
             _doctor()
         elif url == "profiles":
             _profiles()
+        elif url == "proxies":
+            _proxies()
         else:  # cache
             _cache(clear=("--clear" in argv) or clear)
         raise typer.Exit()
     if url is None:
         console.print(ctx.get_help())
         raise typer.Exit()
-    _run_scrape(url, impersonate, json_out, raw, output, timeout, retries, use_cache, proxy, max_text)
+    _run_scrape(url, impersonate, json_out, raw, output, timeout, retries, use_cache, proxy, max_text, verbose)
 
 
 def _run_scrape(
@@ -79,22 +83,26 @@ def _run_scrape(
     use_cache: bool,
     proxy: Optional[str],
     max_text: int,
+    verbose: bool,
 ) -> None:
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
 
-    fetcher = Fetcher(
-        profile=fingerprints.profile(impersonate),
-        timeout=timeout,
-        retries=retries,
-        use_cache=use_cache,
-        proxy=proxy,
-    )
+    config = load_config()
+    if proxy:  # explicit --proxy wins over config pool
+        config.proxies.urls = [proxy]
+    engine = EscalationEngine(config=config, verbose=verbose, retries=retries, timeout=timeout)
     try:
         with console.status(f"[bold]fetching {url}[/bold] (impersonate={impersonate})"):
-            result = fetcher.get(url)
+            result = engine.fetch(url, impersonate=impersonate, use_cache=use_cache)
+    except HostQuarantined as hq:
+        console.print(
+            f"[yellow]⚠ {hq.host} is in cooldown after repeated blocks — "
+            f"retry in ~{hq.retry_after:.0f}s[/yellow]"
+        )
+        raise typer.Exit(2)
     finally:
-        fetcher.close()
+        engine.close()
 
     if raw:
         console.print(result.text, markup=False)
@@ -148,6 +156,27 @@ def _profiles() -> None:
         console.print(f"{p.name:<16} impersonate={p.impersonate}")
 
 
+def _proxies() -> None:
+    config = load_config()
+    if not config.proxies.urls:
+        console.print(
+            "[dim]no proxies configured — direct connections only.\n"
+            "Set [proxies] urls in config.toml or SCRAPE_ANYTHING_PROXIES "
+            "(see `scrape doctor` for the config path).[/dim]"
+        )
+        return
+    for u in config.proxies.urls:
+        # mask credentials in display
+        masked = u
+        if "@" in u:
+            scheme, rest = u.split("://", 1)
+            creds, hostport = rest.rsplit("@", 1)
+            user = creds.split(":")[0]
+            masked = f"{scheme}://{user}:***@{hostport}"
+        console.print(masked)
+    console.print(f"[dim]source: {config.source or 'defaults/env'}[/dim]")
+
+
 def _doctor() -> None:
     ok = True
     console.print(f"[bold]scrape-anything {__version__}[/bold]")
@@ -163,6 +192,17 @@ def _doctor() -> None:
             console.print(f"[green]✓[/green] state db: {db.path}")
     except OSError as e:
         console.print(f"[red]✗[/red] state db: {e}")
+        ok = False
+    try:
+        cfg = load_config()
+        src = cfg.source or "no config file (defaults)"
+        console.print(f"[green]✓[/green] config: {src}")
+        if cfg.proxies.urls:
+            console.print(f"[green]✓[/green] proxies: {len(cfg.proxies.urls)} configured")
+        else:
+            console.print("[yellow]![/yellow] proxies: none configured (direct connections)")
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[red]✗[/red] config: {e}")
         ok = False
     # Live impersonation check against a TLS-echo endpoint
     try:

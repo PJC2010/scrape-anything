@@ -81,24 +81,28 @@ class Fetcher:
     proxy: str | None = None       # e.g. http://user:pass@host:port (M2 pool)
     verify_tls: bool = True
     db: DB | None = None
+    own_db: bool = True            # False when the db is shared (e.g. by EscalationEngine)
     _sessions: dict = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
-        if self.db is None:
+        if self.db is None and self.own_db:
             try:
                 self.db = DB()
             except OSError:
                 self.db = None
+                self.own_db = False
 
     # -- sessions ----------------------------------------------------------
 
     def _session(self, impersonate: str | None = None):
-        target = impersonate or self.profile.impersonate
-        key = (target, self.proxy)
+        return self._session_for(impersonate or self.profile.impersonate, self.proxy)
+
+    def _session_for(self, target: str, proxy: str | None):
+        key = (target, proxy)
         if key not in self._sessions:
             kwargs: dict = {"impersonate": target, "timeout": self.timeout}
-            if self.proxy:
-                kwargs["proxies"] = {"http": self.proxy, "https": self.proxy}
+            if proxy:
+                kwargs["proxies"] = {"http": proxy, "https": proxy}
             if not self.verify_tls:
                 kwargs["verify"] = False
             self._sessions[key] = cf_requests.Session(**kwargs)
@@ -121,12 +125,22 @@ class Fetcher:
 
     # -- fetching -----------------------------------------------------------
 
-    def get(self, url: str, impersonate: str | None = None) -> FetchResult:
-        """Fetch a URL with retries, backoff, caching and ban detection."""
+    def get(
+        self, url: str, impersonate: str | None = None, proxy: str | None | str = ""
+    ) -> FetchResult:
+        """Fetch a URL with retries, backoff, caching and ban detection.
+
+        `proxy` overrides the fetcher's proxy for this call (None = direct,
+        a URL = use it, "" = keep the fetcher default).
+        """
         target = impersonate or self.profile.impersonate
         host = urlparse(url).netloc
+        if proxy is not "":
+            effective_proxy = proxy  # may be None (direct)
+        else:
+            effective_proxy = self.proxy
 
-        ck = self.cache_key(url, target, self.proxy)
+        ck = self.cache_key(url, target, effective_proxy)
         if self.use_cache and self.db is not None:
             cached = self.db.cache_get(ck, self.cache_ttl)
             if cached is not None:
@@ -145,7 +159,10 @@ class Fetcher:
         result: FetchResult | None = None
         for attempt in range(1, self.retries + 1):
             try:
-                sess = self._session(target)
+                if effective_proxy is not None and effective_proxy != self.proxy:
+                    sess = self._session_for(target, effective_proxy)
+                else:
+                    sess = self._session(target)
                 resp = sess.get(url, allow_redirects=True)
                 body = resp.content
                 headers = {k.lower(): v for k, v in dict(resp.headers).items()}
@@ -222,5 +239,5 @@ class Fetcher:
             except Exception:  # noqa: BLE001
                 pass
         self._sessions.clear()
-        if self.db is not None:
+        if self.db is not None and self.own_db:
             self.db.close()

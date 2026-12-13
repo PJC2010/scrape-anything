@@ -38,3 +38,12 @@ def test_doctor(tmp_path, monkeypatch):
     result = runner.invoke(app, ["doctor"])
     assert result.exit_code == 0
     assert "curl_cffi" in result.output
+
+def test_write_json_accepts_dict(tmp_path):
+    from scrape_anything.output import write_json
+
+    p = tmp_path / "o.json"
+    write_json({"url": "https://x", "status": 200}, str(p))
+    import json
+
+    assert json.loads(p.read_text())["status"] == 200

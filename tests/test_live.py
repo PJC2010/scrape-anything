@@ -2,6 +2,7 @@
 
 import pytest
 
+from scrape_anything.engine.escalation import EscalationEngine
 from scrape_anything.engine.fetcher import Fetcher
 
 pytestmark = pytest.mark.live
@@ -34,6 +35,20 @@ def test_impersonation_beats_plain_tls():
     payload = _json.loads(r.body)
     ja3 = payload.get("tls", {}).get("ja3")
     assert isinstance(ja3, str) and len(ja3) > 10, "no JA3 echoed"
+
+
+def test_engine_sustained_fetch():
+    """M2 acceptance: several consecutive fetches through the full
+    escalation engine (rate limiting + host memory) with zero bans."""
+    e = EscalationEngine()
+    try:
+        for page in (1, 2, 3):
+            r = e.fetch(f"https://quotes.toscrape.com/page/{page}/", use_cache=False)
+            assert r.status == 200 and not r.blocked
+        h = e.db.host_get("quotes.toscrape.com")
+        assert h["consecutive_failures"] == 0
+    finally:
+        e.close()
 
 
 def test_challenge_detection_on_known_bot_page():
