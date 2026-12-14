@@ -155,7 +155,11 @@ All milestones M1–M7 are complete. Backlog, roughly in priority order:
    scope; workflows merged (`cd8b54a`) and the first CI run is green:
    unit tests on py3.11 + py3.13 and the wheel build + clean-venv smoke
    all passed. live.yml is manual/weekly (`workflow_dispatch` + Monday
-   cron) — trigger it manually once to confirm the Chrome install path.
+   cron). NOTE: the current fine-grained PAT (github_pat_…) can push
+   workflow files but API dispatch returns 403 — trigger live.yml from
+   the GitHub UI (Actions tab → Live → Run workflow) or wait for the
+   Monday cron; either way it should be run once to confirm the
+   Chrome-install path on runners.
 2. **X GraphQL runtime queryId discovery** (twikit-style: fetch the x.com
    entry bundle, scan `assets/*.js` chunks for the operation name) so the
    primary X path stops 404ing on stale hardcoded ids. Syndication covers
