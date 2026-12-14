@@ -1,6 +1,6 @@
 # HANDOFF — scrape-anything
 
-Last updated: M5 done. M1–M5 committed and pushed.
+Last updated: M5 done (`8f28949`). M1–M5 committed and pushed.
 Read this first, then `PLAN.md` for the full roadmap.
 
 ## Starting a new session
@@ -38,7 +38,7 @@ Architecture, milestone breakdown (M1–M7) and design rationale are in
   (density scoring), structured table extraction, page media extraction,
   `--download-media`/`--media-dir`, JSONL/CSV writers with per-stream
   dedup (SQLite `docs` table, `(id, stream)` PK), URL-normalized doc ids.
-- **M5 done**: site adapters (`adapters/` package): base interface +
+- **M5 done** (`8f28949`): site adapters (`adapters/` package): base interface +
   registry, Reddit (.json API), YouTube (yt-dlp), X/Twitter (syndication
   CDN primary, guest-token GraphQL secondary), Instagram (embedded
   JSON-LD), TikTok (`__UNIVERSAL_DATA_FOR_REHYDRATION__`), Bluesky (XRPC).
