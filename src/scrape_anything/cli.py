@@ -5,7 +5,12 @@
     scrape <url> --raw           raw response body
     scrape doctor                environment / fingerprint checks
     scrape profiles              list browser identity profiles
+    scrape adapters              list site-native adapters (M5)
     scrape cache [--clear]       inspect / clear the response cache
+
+Site-native adapters (Reddit, X, YouTube, Instagram, TikTok, Bluesky) are
+tried automatically when the URL matches; `--no-adapter` forces the generic
+HTML pipeline.
 
 Implemented as one flat command (click groups choke on `url --flag`
 ordering), with manual dispatch for the built-in actions.
@@ -19,7 +24,9 @@ from typing import Optional
 import typer
 from rich.console import Console
 
-from . import __version__
+from . import __version__  # noqa: F401
+from .adapters import find_adapter
+from .adapters.base import AdapterContext
 from .config import load_config
 from .db import DB
 from .engine.escalation import EscalationEngine, HostQuarantined
@@ -33,7 +40,7 @@ app = typer.Typer(
     context_settings={"allow_interspersed_args": True, "help_option_names": ["-h", "--help"]},
 )
 
-_ACTIONS = ("doctor", "profiles", "cache", "proxies", "browser")
+_ACTIONS = ("doctor", "profiles", "cache", "proxies", "browser", "adapters")
 
 
 @app.command(context_settings={"allow_interspersed_args": True})
@@ -59,6 +66,8 @@ def main(
     download_media_flag: bool = typer.Option(False, "--download-media", help="Download page media into ./media/<host>/"),
     clear: bool = typer.Option(False, "--clear", hidden=True, help="With `cache`: clear it"),
     install: bool = typer.Option(False, "--install", hidden=True, help="With `browser`: install Chrome"),
+    no_adapter: bool = typer.Option(False, "--no-adapter", help="Skip site-native adapters; force the generic pipeline"),
+    limit: int = typer.Option(25, min=1, max=100, help="Max items for listing-style adapters (e.g. a subreddit)"),
 ) -> None:
     """Fetch a URL and extract structured data from it."""
     argv = sys.argv[1:]
@@ -69,6 +78,8 @@ def main(
             _profiles()
         elif url == "proxies":
             _proxies()
+        elif url == "adapters":
+            _adapters()
         elif url == "browser":
             _browser_action(install=install or ("--install" in argv))
         else:  # cache
@@ -81,6 +92,7 @@ def main(
         url, impersonate, json_out, raw, output, timeout, retries, use_cache,
         proxy, max_text, verbose, no_browser,
         jsonl, csv_out, media_dir, download_media_flag,
+        no_adapter, limit,
     )
 
 
@@ -101,6 +113,8 @@ def _run_scrape(
     csv_out: Optional[str],
     media_dir: Optional[str],
     download_media_flag: bool,
+    no_adapter: bool = False,
+    limit: int = 25,
 ) -> None:
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
@@ -112,9 +126,34 @@ def _run_scrape(
         config=config, verbose=verbose, retries=retries, timeout=timeout,
         use_browser=not no_browser,
     )
+    doc = None
+    result = None
     try:
-        with console.status(f"[bold]fetching {url}[/bold] (impersonate={impersonate})"):
-            result = engine.fetch(url, impersonate=impersonate, use_cache=use_cache)
+        # M5: site-native adapters run before generic extraction when the
+        # URL matches; they fetch through this same engine (proxies, TLS
+        # impersonation, caching, host memory) and return None to defer.
+        adapter = None if (no_adapter or raw) else find_adapter(url)
+        if adapter is not None:
+            if verbose:
+                Console(stderr=True).print(f"[dim]adapter: {adapter.platform}[/dim]")
+            ctx = AdapterContext(
+                fetch=lambda u, headers=None: engine.fetch(
+                    u, impersonate=impersonate, use_cache=use_cache, headers=headers
+                ),
+                verbose=verbose,
+                timeout=timeout,
+            )
+            try:
+                doc = adapter.scrape(url, ctx, limit=limit)
+            except Exception as e:  # noqa: BLE001 — adapters must never hard-fail
+                console.print(
+                    f"[yellow]⚠ {adapter.platform} adapter failed ({e}) — "
+                    f"falling back to generic pipeline[/yellow]"
+                )
+                doc = None
+        if doc is None:
+            with console.status(f"[bold]fetching {url}[/bold] (impersonate={impersonate})"):
+                result = engine.fetch(url, impersonate=impersonate, use_cache=use_cache)
     except HostQuarantined as hq:
         console.print(
             f"[yellow]⚠ {hq.host} is in cooldown after repeated blocks — "
@@ -124,9 +163,13 @@ def _run_scrape(
     finally:
         engine.close()
 
-    if raw:
+    if result is not None and raw:
         console.print(result.text, markup=False)
         raise typer.Exit(0 if 200 <= result.status < 300 else 1)
+
+    if doc is not None:
+        _emit(doc, output, json_out, jsonl, csv_out, media_dir, download_media_flag, max_text)
+        raise typer.Exit(0)
 
     ctype = result.content_type
     if "html" not in ctype and "xml" not in ctype and ctype:
@@ -148,7 +191,28 @@ def _run_scrape(
     doc = extract_html(result.text, url=result.final_url, status=result.status)
     doc.tier_used = result.tier
 
-    # structured outputs
+    _emit(doc, output, json_out, jsonl, csv_out, media_dir, download_media_flag, max_text)
+
+    if result.blocked or result.challenge:
+        console.print(
+            "[yellow]⚠ target blocked/challenged every escalation tier "
+            "(http → proxies → browser); try --no-cache or a proxy via config[/yellow]"
+        )
+
+    raise typer.Exit(0 if 200 <= result.status < 300 else 1)
+
+
+def _emit(
+    doc,
+    output: Optional[str],
+    json_out: bool,
+    jsonl: Optional[str],
+    csv_out: Optional[str],
+    media_dir: Optional[str],
+    download_media_flag: bool,
+    max_text: int,
+) -> None:
+    """Shared structured-output path for adapter and generic docs."""
     if media_dir is None and download_media_flag:
         media_dir = f"media/{doc.host}"
     if media_dir:
@@ -171,13 +235,6 @@ def _run_scrape(
         write_json(doc, output)
     if not (json_out or output or jsonl or csv_out):
         render_doc(doc, max_text=max_text)
-    if result.blocked or result.challenge:
-        console.print(
-            "[yellow]⚠ target blocked/challenged every escalation tier "
-            "(http → proxies → browser); try --no-cache or a proxy via config[/yellow]"
-        )
-
-    raise typer.Exit(0 if 200 <= result.status < 300 else 1)
 
 
 def _browser_action(install: bool) -> None:
@@ -213,6 +270,17 @@ def _cache(clear: bool) -> None:
 def _profiles() -> None:
     for p in fingerprints.all_profiles():
         console.print(f"{p.name:<16} impersonate={p.impersonate}")
+
+
+def _adapters() -> None:
+    from .adapters import all_adapters
+    from .adapters.youtube import has_yt_dlp
+
+    for a in all_adapters():
+        note = ""
+        if a.platform == "youtube" and not has_yt_dlp():
+            note = "  [dim](yt-dlp missing — pip install scrape-anything[social])[/dim]"
+        console.print(f"{a.platform:<12} {type(a).__module__.rsplit('.', 1)[-1]}{note}")
 
 
 def _proxies() -> None:
@@ -278,6 +346,18 @@ def _doctor() -> None:
         )
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]![/yellow] live TLS check failed (offline?): {e}")
+    try:
+        from .adapters.youtube import has_yt_dlp
+
+        if has_yt_dlp():
+            console.print("[green]✓[/green] social adapters: yt-dlp available (YouTube adapter active)")
+        else:
+            console.print(
+                "[yellow]![/yellow] social adapters: yt-dlp missing — YouTube adapter "
+                "disabled (pip install scrape-anything[social])"
+            )
+    except ImportError:
+        pass
     try:
         import patchright  # noqa: F401
 

@@ -17,6 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 browser = ["patchright>=1.40"]
+social = ["yt-dlp>=2024.10.7"]
 dev = ["pytest>=8", "pytest-httpbin"]
 
 [project.scripts]

@@ -33,7 +33,7 @@ class FakeFetcher:
         self.calls: list = []
         FakeFetcher.instances.append(self)
 
-    def get(self, url, impersonate=None, proxy=""):
+    def get(self, url, impersonate=None, proxy="", headers=None):
         p = self.kwargs.get("profile")
         pn = getattr(p, "name", str(p))
         eff = proxy if proxy is not "" else self.kwargs.get("proxy")

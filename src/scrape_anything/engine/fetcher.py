@@ -114,24 +114,32 @@ class Fetcher:
     # -- cache -------------------------------------------------------------
 
     @staticmethod
-    def cache_key(url: str, impersonate: str, proxy: str | None) -> str:
+    def cache_key(url: str, impersonate: str, proxy: str | None, headers: dict | None = None) -> str:
         h = hashlib.sha256()
         h.update(url.encode())
         h.update(b"|")
         h.update(impersonate.encode())
         h.update(b"|")
         h.update((proxy or "").encode())
+        if headers:
+            h.update(b"|")
+            h.update(repr(sorted(headers.items())).encode())
         return h.hexdigest()[:32]
 
     # -- fetching -----------------------------------------------------------
 
     def get(
-        self, url: str, impersonate: str | None = None, proxy: str | None | str = ""
+        self,
+        url: str,
+        impersonate: str | None = None,
+        proxy: str | None | str = "",
+        headers: dict | None = None,
     ) -> FetchResult:
         """Fetch a URL with retries, backoff, caching and ban detection.
 
         `proxy` overrides the fetcher's proxy for this call (None = direct,
-        a URL = use it, "" = keep the fetcher default).
+        a URL = use it, "" = keep the fetcher default). `headers` are merged
+        into the request (per-request headers, e.g. API auth).
         """
         target = impersonate or self.profile.impersonate
         host = urlparse(url).netloc
@@ -140,7 +148,7 @@ class Fetcher:
         else:
             effective_proxy = self.proxy
 
-        ck = self.cache_key(url, target, effective_proxy)
+        ck = self.cache_key(url, target, effective_proxy, headers)
         if self.use_cache and self.db is not None:
             cached = self.db.cache_get(ck, self.cache_ttl)
             if cached is not None:
@@ -163,7 +171,7 @@ class Fetcher:
                     sess = self._session_for(target, effective_proxy)
                 else:
                     sess = self._session(target)
-                resp = sess.get(url, allow_redirects=True)
+                resp = sess.get(url, allow_redirects=True, headers=headers or None)
                 body = resp.content
                 headers = {k.lower(): v for k, v in dict(resp.headers).items()}
                 result = FetchResult(

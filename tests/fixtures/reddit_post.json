@@ -1,0 +1,64 @@
+[
+  {
+    "kind": "Listing",
+    "data": {
+      "children": [
+        {
+          "kind": "t3",
+          "data": {
+            "id": "abc1234",
+            "name": "t3_abc1234",
+            "subreddit": "python",
+            "title": "Python 3.14 is out — what's new?",
+            "url": "https://docs.python.org/3/whatsnew/3.14.html",
+            "url_overridden_by_dest": "https://docs.python.org/3/whatsnew/3.14.html",
+            "permalink": "/r/python/comments/abc1234/python_314_is_out_whats_new/",
+            "author": "guido_fan",
+            "created_utc": 1767225600,
+            "score": 4211,
+            "ups": 4300,
+            "upvote_ratio": 0.93,
+            "num_comments": 512,
+            "selftext": "",
+            "link_flair_text": "Release",
+            "over_18": false,
+            "is_self": false,
+            "preview": {
+              "images": [
+                {
+                  "source": {"url": "https://preview.redd.it/abc1234.png", "width": 640},
+                  "source_list": [
+                    {"url": "https://preview.redd.it/abc1234.png", "width": 640}
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "kind": "Listing",
+    "data": {
+      "children": [
+        {
+          "kind": "t1",
+          "data": {
+            "author": "commenter_one",
+            "body": "The free-threaded build is the headline feature.",
+            "score": 340
+          }
+        },
+        {
+          "kind": "t1",
+          "data": {
+            "author": "commenter_two",
+            "body": "GIL gone at last.",
+            "score": 88
+          }
+        }
+      ]
+    }
+  }
+]

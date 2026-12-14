@@ -1,0 +1,41 @@
+{
+  "thread": {
+    "post": {
+      "uri": "at://did:plc:testactor123/app.bsky.feed.post/3lugTEST",
+      "cid": "bafyreitestcid",
+      "author": {
+        "did": "did:plc:testactor123",
+        "handle": "testactor.bsky.social",
+        "displayName": "Test Actor",
+        "avatar": "https://cdn.bsky.app/img/avatar/plain/test@jpeg"
+      },
+      "record": {
+        "text": "M5 adapters are live — six platforms, one normalized schema.",
+        "createdAt": "2026-01-05T09:00:00.000Z",
+        "reply": null
+      },
+      "indexedAt": "2026-01-05T09:00:05.000Z",
+      "likeCount": 87,
+      "repostCount": 23,
+      "replyCount": 4,
+      "embed": {
+        "$type": "app.bsky.embed.images#view",
+        "images": [
+          {
+            "alt": "screenshot of the CLI output",
+            "fullsize": {"url": "https://cdn.bsky.app/img/fullsize/test1@jpeg"},
+            "thumb": {"url": "https://cdn.bsky.app/img/thumb/test1@jpeg"}
+          }
+        ]
+      }
+    },
+    "replies": [
+      {
+        "post": {
+          "author": {"handle": "friend.bsky.social", "displayName": "Friend"},
+          "record": {"text": "Congrats!"}
+        }
+      }
+    ]
+  }
+}

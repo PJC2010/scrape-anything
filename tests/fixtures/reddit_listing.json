@@ -1,0 +1,48 @@
+[
+  {
+    "kind": "Listing",
+    "data": {
+      "after": "t3_nextpage",
+      "children": [
+        {
+          "kind": "t3",
+          "data": {
+            "stickied": true,
+            "id": "sticky1",
+            "title": "Read the rules first",
+            "author": "mod",
+            "score": 10000,
+            "num_comments": 1,
+            "permalink": "/r/python/comments/sticky1/read_the_rules/",
+            "created_utc": 1700000000
+          }
+        },
+        {
+          "kind": "t3",
+          "data": {
+            "id": "post0001",
+            "title": "Show HN: my scraper",
+            "author": "builder",
+            "score": 250,
+            "num_comments": 42,
+            "permalink": "/r/python/comments/post0001/show_hn_my_scraper/",
+            "created_utc": 1767312000,
+            "link_flair_text": "Project"
+          }
+        },
+        {
+          "kind": "t3",
+          "data": {
+            "id": "post0002",
+            "title": "Ask Python: best linter in 2026?",
+            "author": "curious",
+            "score": 99,
+            "num_comments": 77,
+            "permalink": "/r/python/comments/post0002/ask_python_best_linter/",
+            "created_utc": 1767398400
+          }
+        }
+      ]
+    }
+  }
+]

@@ -162,9 +162,17 @@ class EscalationEngine:
             )
         return self._fetchers[key]
 
-    def fetch(self, url: str, impersonate: str | None = None, use_cache: bool = True) -> FetchResult:
+    def fetch(
+        self, url: str, impersonate: str | None = None, use_cache: bool = True,
+        headers: dict | None = None,
+    ) -> FetchResult:
         """Fetch through the escalation ladder. Returns the first good result,
-        or the last attempt's result if everything was blocked."""
+        or the last attempt's result if everything was blocked.
+
+        `headers` are merged into HTTP-tier requests (browser tier ignores
+        them; site-native API adapters that need auth headers should prefer
+        the HTTP tier or supply their own session).
+        """
         host = urlparse(url).netloc
         self._check_host(host)
 
@@ -179,7 +187,7 @@ class EscalationEngine:
                     result = self.browser.fetch(url)
                 else:
                     fetcher = self._fetcher_for(attempt.profile, attempt.proxy, use_cache, self.config.cache.ttl)
-                    result = fetcher.get(url, proxy=attempt.proxy)
+                    result = fetcher.get(url, proxy=attempt.proxy, headers=headers)
             except Exception as e:  # noqa: BLE001
                 self._log(f"  error: {e}")
                 self.pool.record(attempt.proxy, ok=False)

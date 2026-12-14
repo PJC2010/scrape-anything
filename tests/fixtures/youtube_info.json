@@ -1,0 +1,32 @@
+{
+  "id": "dQw4w9WgXcQ",
+  "title": "Test Video Title (fixture)",
+  "description": "A fixture description for golden-file tests.",
+  "uploader": "Test Channel",
+  "channel": "Test Channel",
+  "channel_id": "UCtestchannel",
+  "channel_url": "https://www.youtube.com/@testchannel",
+  "uploader_url": "https://www.youtube.com/@testchannel",
+  "upload_date": "20260104",
+  "timestamp": 1767528896,
+  "view_count": 1234567,
+  "like_count": 4321,
+  "comment_count": 234,
+  "duration": 212,
+  "duration_string": "3:32",
+  "is_live": false,
+  "availability": "public",
+  "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+  "thumbnails": [
+    {"url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", "width": 480},
+    {"url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg", "width": 1280}
+  ],
+  "url": "https://r5---sn-test.googlevideo.com/videoplayback?fixture=1",
+  "subtitles": {"en": {"ext": "vtt"}, "de": {"ext": "vtt"}},
+  "automatic_captions": {},
+  "formats": [
+    {"format_id": "22", "ext": "mp4"},
+    {"format_id": "18", "ext": "mp4"},
+    {"format_id": "278", "ext": "webm"}
+  ]
+}

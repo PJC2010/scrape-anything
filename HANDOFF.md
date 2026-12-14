@@ -1,6 +1,6 @@
 # HANDOFF — scrape-anything
 
-Last updated: M4 done (`5ff2504`). M1–M4 committed and pushed.
+Last updated: M5 done. M1–M5 committed and pushed.
 Read this first, then `PLAN.md` for the full roadmap.
 
 ## Starting a new session
@@ -8,12 +8,12 @@ Read this first, then `PLAN.md` for the full roadmap.
 Work in `/home/openclaw/projects/scrape-anything` and open with:
 
 > Read HANDOFF.md and PLAN.md, then continue the build at the next milestone
-> listed under "Immediate next steps" (currently M5: site adapters).
+> listed under "Immediate next steps" (currently M6: crawl mode + LLM extraction).
 
 Verify the baseline before changing anything:
 
 ```bash
-micromamba run -n scrape python -m pytest -q   # expect 61 passed
+micromamba run -n scrape python -m pytest -q   # expect 95 passed, 1 skipped
 ```
 
 ## What this project is
@@ -38,7 +38,17 @@ Architecture, milestone breakdown (M1–M7) and design rationale are in
   (density scoring), structured table extraction, page media extraction,
   `--download-media`/`--media-dir`, JSONL/CSV writers with per-stream
   dedup (SQLite `docs` table, `(id, stream)` PK), URL-normalized doc ids.
-  All 61 tests pass.
+- **M5 done**: site adapters (`adapters/` package): base interface +
+  registry, Reddit (.json API), YouTube (yt-dlp), X/Twitter (syndication
+  CDN primary, guest-token GraphQL secondary), Instagram (embedded
+  JSON-LD), TikTok (`__UNIVERSAL_DATA_FOR_REHYDRATION__`), Bluesky (XRPC).
+  Adapters run inside the escalation engine (inherit proxies/impersonation/
+  cache/host memory), emit tier_used=5 docs, and return None to fall back
+  to the generic pipeline. Golden-file fixture tests (M5 acceptance).
+  `Fetcher.get`/`EscalationEngine.fetch` gained a `headers` passthrough
+  for API auth; `AdapterContext.post_json` for POST handshakes.
+  CLI: `--no-adapter`, `--limit`, `adapters` action, doctor checks yt-dlp.
+  95 tests pass (+ live adapter tests; Reddit live-skips on datacenter IPs).
 
 ## Environment quirks (READ BEFORE RUNNING ANYTHING)
 
@@ -104,16 +114,23 @@ Key acceptance evidence so far:
 
 ## Immediate next steps (pick up here)
 
-1. **M5 — site adapters**: implement the adapter interface
-   (`adapters/base.py` + registry) and the first platforms: Reddit
-   (public `.json` API), YouTube (yt-dlp `--dump-json`), X/Twitter
-   (guest-token GraphQL or twikit), Instagram/TikTok (mobile-web internals),
-   Bluesky (public XRPC). Adapters slot into `_run_scrape` before generic
-   extraction when the URL matches their patterns.
-2. Then M6 (crawl mode + LLM extraction + recipe auto-healing) and
-   M7 (docs, packaging, CI).
+1. **M6 — crawl mode + LLM extraction**: depth/URL-scoped crawling with
+   link filtering, LLM schema extraction (`--llm`), recipe auto-healing
+   (when a saved selector recipe stops matching, LLM proposes + verifies a
+   new one). The adapters/registry from M5 is the integration point for
+   crawl link-filtering.
+2. Then M7 (docs, packaging, CI).
 3. Optional cleanup: `scrape doctor` could also verify fonts/LD_LIBRARY_PATH;
    a warm browser pool would speed up repeated browser-tier fetches.
+4. Adapter follow-ups (not gates):
+   - X GraphQL query IDs in `adapters/twitter.py` are stale ("Query not
+     found"); syndication covers most tweets. Runtime discovery from the
+     x.com JS bundle (twikit-style: entry bundle → scan `assets/*.js` chunks
+     for the operation name) is the robust fix.
+   - Reddit 403s from datacenter IPs (expected; residential proxy is the
+     lever). Instagram/TikTok adapters are best-effort anonymous.
+   - X matcher requires ≥8-digit status ids (legacy short ids like
+     `/status/20` fall through to the generic pipeline).
 
 ## File map
 
@@ -124,6 +141,10 @@ src/scrape_anything/
   db.py                # SQLite WAL: cache, host_memory
   models.py            # ScrapedDoc schema
   output.py            # rich rendering, JSON writer
+  adapters/            # M5: site-native extractors
+    base.py            # Adapter ABC, AdapterContext (fetch via engine)
+    __init__.py        # registry: find_adapter(url)
+    reddit.py youtube.py twitter.py instagram.py tiktok.py bluesky.py
   engine/
     fetcher.py         # curl_cffi tier, retries, ban detection, cache
     fingerprints.py    # coherent identity profiles
@@ -133,5 +154,20 @@ src/scrape_anything/
     browser.py         # Patchright tier + managed Chrome install
   extract/pipeline.py  # generic HTML -> ScrapedDoc
 tests/                 # unit + live (pytest -m live)
+tests/fixtures/        # golden-file fixtures for adapter tests
 PLAN.md                # roadmap; HANDOFF.md  # this file
 ```
+
+## How to verify M5
+
+```bash
+micromamba run -n scrape python -m pytest -q            # 95 passed, 1 skipped
+micromamba run -n scrape scrape adapters                # registry listing
+micromamba run -n scrape scrape https://bsky.app/profile/bsky.app/post/3n4dlnvtgi22g
+micromamba run -n scrape scrape https://www.youtube.com/watch?v=dQw4w9WgXcQ --json -o out.json
+micromamba run -n scrape scrape https://x.com/elonmusk/status/1585841080431321088 --json -o out.json
+```
+
+Live-verified: Bluesky (anonymous XRPC), YouTube (yt-dlp metadata),
+X (syndication CDN). Reddit live-skips on this datacenter IP (403 —
+IP class, not tooling). Instagram/TikTok adapters are fixture-tested.

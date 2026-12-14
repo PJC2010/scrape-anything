@@ -1,0 +1,27 @@
+{
+  "__typename": "Tweet",
+  "id_str": "1870000000000000001",
+  "text": "Scrape-anything M5 shipped today. Adapters for six platforms.",
+  "full_text": "Scrape-anything M5 shipped today. Adapters for six platforms.",
+  "user": {
+    "id_str": "12345",
+    "name": "Pete C",
+    "screen_name": "petecodes",
+    "is_blue_verified": true
+  },
+  "created_at": "Mon Jan 05 12:34:56 +0000 2026",
+  "favorite_count": 321,
+  "conversation_count": 45,
+  "retweet_count": 67,
+  "lang": "en",
+  "source": "<a href=\"https://twitter.com\" rel=\"nofollow\">Twitter for iPhone</a>",
+  "in_reply_to_screen_name": null,
+  "possibly_sensitive": false,
+  "mediaDetails": [
+    {
+      "type": "photo",
+      "media_url_https": "https://pbs.twimg.com/media/testphoto.jpg"
+    }
+  ],
+  "photos": []
+}

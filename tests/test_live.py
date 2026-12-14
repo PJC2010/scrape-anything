@@ -68,6 +68,81 @@ def test_browser_tier_renders_cloudflare_protected_site():
     assert len(r.body) > 1000
 
 
+def _live_adapter_doc(url: str, platform: str):
+    """Scrape through the real engine + adapter registry (M5 acceptance)."""
+    from scrape_anything.adapters import find_adapter
+    from scrape_anything.adapters.base import AdapterContext
+
+    engine = EscalationEngine(use_browser=False)
+    try:
+        adapter = find_adapter(url)
+        assert adapter is not None and adapter.platform == platform
+        ctx = AdapterContext(fetch=engine.fetch, verbose=False)
+        return adapter.scrape(url, ctx)
+    finally:
+        engine.close()
+
+
+def test_live_bluesky_post():
+    """Bluesky XRPC is fully anonymous — this must work."""
+    doc = _live_adapter_doc(
+        "https://bsky.app/profile/bsky.app/post/3n4dlnvtgi22g", "bluesky"
+    )
+    assert doc is not None, "bluesky adapter returned None"
+    assert doc.kind == "post"
+    assert doc.text
+    assert doc.author.get("handle")
+    assert doc.tier_used == 5
+
+
+def test_live_reddit_post():
+    """Reddit .json API; skips when the datacenter IP is blocked (IP class
+    beats tooling — PLAN.md §9: residential proxies are the lever)."""
+    from scrape_anything.adapters.base import AdapterError
+
+    try:
+        doc = _live_adapter_doc(
+            "https://www.reddit.com/r/python/comments/1g5vqwr/",
+            "reddit",
+        )
+    except AdapterError as e:
+        pytest.skip(f"reddit blocked this IP ({e}) — expected on datacenter IPs")
+    if doc is None:
+        pytest.skip("reddit blocked or changed response shape")
+    assert doc.kind == "post"
+    assert doc.title
+    assert doc.stats.get("subreddit") == "python"
+
+
+def test_live_x_post():
+    """X/Twitter via the syndication embed API (anonymous). Skips when the
+    tweet is gone or the endpoint 404s this IP."""
+    doc = _live_adapter_doc(
+        "https://x.com/elonmusk/status/1585841080431321088", "x"
+    )
+    if doc is None:
+        pytest.skip("tweet unavailable via syndication/graphql from this IP")
+    assert doc.kind == "post"
+    assert doc.text
+    assert doc.author.get("handle")
+    assert doc.published_at
+
+
+def test_live_youtube_video():
+    """yt-dlp metadata extraction; skips when yt-dlp is missing or YouTube
+    demands sign-in from this IP."""
+    from scrape_anything.adapters.youtube import has_yt_dlp
+
+    if not has_yt_dlp():
+        pytest.skip("yt-dlp not installed")
+    doc = _live_adapter_doc("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "youtube")
+    if doc is None:
+        pytest.skip("yt-dlp failed (bot check or network)")
+    assert doc.kind == "video"
+    assert doc.title
+    assert doc.stats.get("duration_seconds", 0) > 0
+
+
 def test_challenge_detection_on_known_bot_page():
     """nowsecure.nl serves a Cloudflare-style challenge to bare clients;
     with impersonation it should resolve, and the detector flags if blocked."""
