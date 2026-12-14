@@ -1,6 +1,6 @@
 # HANDOFF — scrape-anything
 
-Last updated: M7 done. **M1–M7 all complete.** Read this first, then
+Last updated: M7 done + CI green on GitHub. **M1–M7 all complete.** Read this first, then
 `PLAN.md` for the roadmap and backlog.
 
 ## Starting a new session
@@ -151,12 +151,11 @@ Key acceptance evidence so far:
 
 All milestones M1–M7 are complete. Backlog, roughly in priority order:
 
-1. **Push the CI workflows**: commit `6d5c56b` (.github/workflows/ci.yml +
-   live.yml) is LOCAL-ONLY — the stored PAT lacks the `workflow` scope and
-   GitHub rejects pushes touching .github/workflows without it. Add the
-   scope to the token (or re-issue), then `git push origin master`. After
-   that, confirm ci.yml runs green (unit + package-smoke); if Actions are
-   disabled or the default branch isn't `master`, fix that first.
+1. ~~Push the CI workflows~~ **DONE** — token re-issued with `workflow`
+   scope; workflows merged (`cd8b54a`) and the first CI run is green:
+   unit tests on py3.11 + py3.13 and the wheel build + clean-venv smoke
+   all passed. live.yml is manual/weekly (`workflow_dispatch` + Monday
+   cron) — trigger it manually once to confirm the Chrome install path.
 2. **X GraphQL runtime queryId discovery** (twikit-style: fetch the x.com
    entry bundle, scan `assets/*.js` chunks for the operation name) so the
    primary X path stops 404ing on stale hardcoded ids. Syndication covers
