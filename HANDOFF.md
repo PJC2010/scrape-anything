@@ -151,9 +151,12 @@ Key acceptance evidence so far:
 
 All milestones M1–M7 are complete. Backlog, roughly in priority order:
 
-1. **Watch CI**: the first push after M7 should trigger ci.yml (unit +
-   package-smoke). If Actions are disabled or the default branch isn't
-   `master`, fix that first.
+1. **Push the CI workflows**: commit `6d5c56b` (.github/workflows/ci.yml +
+   live.yml) is LOCAL-ONLY — the stored PAT lacks the `workflow` scope and
+   GitHub rejects pushes touching .github/workflows without it. Add the
+   scope to the token (or re-issue), then `git push origin master`. After
+   that, confirm ci.yml runs green (unit + package-smoke); if Actions are
+   disabled or the default branch isn't `master`, fix that first.
 2. **X GraphQL runtime queryId discovery** (twikit-style: fetch the x.com
    entry bundle, scan `assets/*.js` chunks for the operation name) so the
    primary X path stops 404ing on stale hardcoded ids. Syndication covers
