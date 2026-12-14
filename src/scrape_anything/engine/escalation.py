@@ -178,6 +178,7 @@ class EscalationEngine:
 
         attempts = self._strategies(impersonate)
         last: FetchResult | None = None
+        last_error: str | None = None
         for i, attempt in enumerate(attempts):
             self.limiter.wait(host)
             self._log(f"attempt {i + 1}/{len(attempts)}: {attempt.label} "
@@ -190,6 +191,7 @@ class EscalationEngine:
                     result = fetcher.get(url, proxy=attempt.proxy, headers=headers)
             except Exception as e:  # noqa: BLE001
                 self._log(f"  error: {e}")
+                last_error = f"{type(e).__name__}: {e}"
                 self.pool.record(attempt.proxy, ok=False)
                 self.limiter.record(host, ok=False)
                 last = None
@@ -217,7 +219,10 @@ class EscalationEngine:
         if self.db is not None:
             self.db.host_record_fail(host)
         if last is None:
-            raise RuntimeError(f"all {len(attempts)} escalation attempts failed for {url}")
+            detail = f" (last error: {last_error})" if last_error else ""
+            raise RuntimeError(
+                f"all {len(attempts)} escalation attempts failed for {url}{detail}"
+            )
         return last
 
     def close(self) -> None:

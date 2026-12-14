@@ -75,8 +75,12 @@ def main(
     no_robots: bool = typer.Option(False, "--no-robots", help="Ignore robots.txt while crawling"),
     llm_flag: bool = typer.Option(False, "--llm", help="LLM-assisted extraction + recipe auto-healing (needs SCRAPE_LLM_* / OPENAI_API_KEY)"),
     llm_schema: Optional[str] = typer.Option(None, "--llm-schema", help="JSON schema (inline JSON or file path) guiding --llm extraction"),
+    version: bool = typer.Option(False, "--version", help="Print version and exit"),
 ) -> None:
     """Fetch a URL and extract structured data from it."""
+    if version:
+        console.print(f"scrape-anything {__version__}")
+        raise typer.Exit()
     argv = sys.argv[1:]
     if url in _ACTIONS:
         if url == "doctor":
@@ -197,7 +201,15 @@ def _run_scrape(
                 doc = None
         if doc is None:
             with console.status(f"[bold]fetching {url}[/bold] (impersonate={impersonate})"):
-                result = engine.fetch(url, impersonate=impersonate, use_cache=use_cache)
+                try:
+                    result = engine.fetch(url, impersonate=impersonate, use_cache=use_cache)
+                except RuntimeError as e:
+                    console.print(f"[red]✗[/red] {e}")
+                    console.print(
+                        "[dim]hints: check connectivity; retry with --no-cache; "
+                        "configure a residential proxy in config.toml; or --no-browser[/dim]"
+                    )
+                    raise typer.Exit(1)
     except HostQuarantined as hq:
         console.print(
             f"[yellow]⚠ {hq.host} is in cooldown after repeated blocks — "
@@ -423,7 +435,7 @@ def _adapters() -> None:
     for a in all_adapters():
         note = ""
         if a.platform == "youtube" and not has_yt_dlp():
-            note = "  [dim](yt-dlp missing — pip install scrape-anything[social])[/dim]"
+            note = "  [dim](yt-dlp missing — pip install 'scrape-anything\\[social]')[/dim]"
         console.print(f"{a.platform:<12} {type(a).__module__.rsplit('.', 1)[-1]}{note}")
 
 
@@ -511,7 +523,7 @@ def _doctor() -> None:
         else:
             console.print(
                 "[yellow]![/yellow] social adapters: yt-dlp missing — YouTube adapter "
-                "disabled (pip install scrape-anything[social])"
+                "disabled (pip install 'scrape-anything\\[social]')"
             )
     except ImportError:
         pass
