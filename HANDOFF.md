@@ -1,6 +1,6 @@
 # HANDOFF — scrape-anything
 
-Last updated: M5 done (`8f28949`). M1–M5 committed and pushed.
+Last updated: M6 done. M1–M6 committed and pushed.
 Read this first, then `PLAN.md` for the full roadmap.
 
 ## Starting a new session
@@ -8,12 +8,12 @@ Read this first, then `PLAN.md` for the full roadmap.
 Work in `/home/openclaw/projects/scrape-anything` and open with:
 
 > Read HANDOFF.md and PLAN.md, then continue the build at the next milestone
-> listed under "Immediate next steps" (currently M6: crawl mode + LLM extraction).
+> listed under "Immediate next steps" (currently M7: docs, packaging, CI).
 
 Verify the baseline before changing anything:
 
 ```bash
-micromamba run -n scrape python -m pytest -q   # expect 95 passed, 1 skipped
+micromamba run -n scrape python -m pytest -q   # expect 125 passed, 1 skipped
 ```
 
 ## What this project is
@@ -48,7 +48,26 @@ Architecture, milestone breakdown (M1–M7) and design rationale are in
   `Fetcher.get`/`EscalationEngine.fetch` gained a `headers` passthrough
   for API auth; `AdapterContext.post_json` for POST handshakes.
   CLI: `--no-adapter`, `--limit`, `adapters` action, doctor checks yt-dlp.
-  95 tests pass (+ live adapter tests; Reddit live-skips on datacenter IPs).
+- **M6 done**: crawl mode + LLM extraction + recipe auto-healing.
+  - `crawl.py`: BFS crawl, depth/max-pages caps, scope host|path|any,
+    asset-extension filter, URL normalization/dedup, robots.txt gate
+    (per-host cache; failures allow). Injected fetch/extract callables.
+  - `extract/recipes.py` + DB `recipes` table: per-host body/title selector
+    cache. Recipes apply first on re-scrapes; a stale selector is marked
+    broken and (with `--llm`) auto-healed: LLM proposes → verified on the
+    live HTML → cached with bumped version. Best-match selector semantics
+    (a selector may match several containers; longest text wins).
+  - `extract/llm.py`: OpenAI-compatible `/chat/completions` via curl_cffi
+    (no new deps; works with OpenAI/Ollama/LM Studio/vLLM). Env: `SCRAPE_LLM_MODEL`,
+    `SCRAPE_LLM_BASE_URL`, `OPENAI_API_KEY`/`SCRAPE_LLM_API_KEY`. Chunked
+    schema extraction (≤3×24k chars, merged); `--llm` is opt-in, best-effort.
+  - CLI: `--crawl --depth --max-pages --scope --no-robots`, `--llm
+    --llm-schema` (inline JSON or file), doctor shows LLM status. Crawl
+    streams each page to `--jsonl`/`--csv` + summary.
+  - 125 tests pass. Live-verified: 5-page crawl of quotes.toscrape.com
+    (0 failures), recipe save→reuse, full `--llm` path against a mock
+    OpenAI server (OPENAI_API_KEY on this box is set but EMPTY — no real
+    LLM live test possible here).
 
 ## Environment quirks (READ BEFORE RUNNING ANYTHING)
 
@@ -114,14 +133,13 @@ Key acceptance evidence so far:
 
 ## Immediate next steps (pick up here)
 
-1. **M6 — crawl mode + LLM extraction**: depth/URL-scoped crawling with
-   link filtering, LLM schema extraction (`--llm`), recipe auto-healing
-   (when a saved selector recipe stops matching, LLM proposes + verifies a
-   new one). The adapters/registry from M5 is the integration point for
-   crawl link-filtering.
-2. Then M7 (docs, packaging, CI).
-3. Optional cleanup: `scrape doctor` could also verify fonts/LD_LIBRARY_PATH;
-   a warm browser pool would speed up repeated browser-tier fetches.
+1. **M7 — polish**: README (install, usage examples per milestone claim),
+   `pipx install` packaging check, error diagnostics pass, CI (GitHub
+   Actions: pytest on push; live tests optional/manual since they need
+   network + Chrome).
+2. Optional cleanup: `scrape doctor` could also verify fonts/LD_LIBRARY_PATH;
+   a warm browser pool would speed up repeated browser-tier fetches;
+   LLM provider smoke test when a real API key is available.
 4. Adapter follow-ups (not gates):
    - X GraphQL query IDs in `adapters/twitter.py` are stale ("Query not
      found"); syndication covers most tweets. Runtime discovery from the
@@ -145,6 +163,7 @@ src/scrape_anything/
     base.py            # Adapter ABC, AdapterContext (fetch via engine)
     __init__.py        # registry: find_adapter(url)
     reddit.py youtube.py twitter.py instagram.py tiktok.py bluesky.py
+  crawl.py             # M6: BFS crawl, scope/robots/extension filters
   engine/
     fetcher.py         # curl_cffi tier, retries, ban detection, cache
     fingerprints.py    # coherent identity profiles
@@ -152,20 +171,27 @@ src/scrape_anything/
     ratelimit.py       # per-host adaptive delays
     escalation.py      # strategy ladder engine (top of the stack)
     browser.py         # Patchright tier + managed Chrome install
-  extract/pipeline.py  # generic HTML -> ScrapedDoc
+  extract/
+    pipeline.py        # generic HTML -> ScrapedDoc (+ recipe application)
+    recipes.py         # M6: per-host selector cache + auto-heal
+    llm.py             # M6: OpenAI-compatible client, schema extraction
 tests/                 # unit + live (pytest -m live)
 tests/fixtures/        # golden-file fixtures for adapter tests
 PLAN.md                # roadmap; HANDOFF.md  # this file
 ```
 
-## How to verify M5
+## How to verify M5/M6
 
 ```bash
-micromamba run -n scrape python -m pytest -q            # 95 passed, 1 skipped
+micromamba run -n scrape python -m pytest -q            # 125 passed, 1 skipped
 micromamba run -n scrape scrape adapters                # registry listing
 micromamba run -n scrape scrape https://bsky.app/profile/bsky.app/post/3n4dlnvtgi22g
 micromamba run -n scrape scrape https://www.youtube.com/watch?v=dQw4w9WgXcQ --json -o out.json
 micromamba run -n scrape scrape https://x.com/elonmusk/status/1585841080431321088 --json -o out.json
+# M6:
+micromamba run -n scrape scrape https://quotes.toscrape.com/ --crawl --depth 1 --max-pages 5 --jsonl crawl.jsonl
+micromamba run -n scrape scrape https://quotes.toscrape.com/ --json -o a.json   # saves recipe
+micromamba run -n scrape scrape https://quotes.toscrape.com/ --json -o b.json   # extra.recipe applied
 ```
 
 Live-verified: Bluesky (anonymous XRPC), YouTube (yt-dlp metadata),

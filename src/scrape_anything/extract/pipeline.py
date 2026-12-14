@@ -59,13 +59,44 @@ _BODY_SELECTORS = (
 )
 
 
-def body_text(html: str) -> str | None:
-    """Readability-style main-body extraction.
+def selector_text(html: str, selector: str) -> str | None:
+    """Apply a recipe selector: the text of the BEST-matching node.
 
-    Scores candidate containers by text length minus link-text weight
-    (boilerplate is link-heavy), prefers semantically-named containers,
-    and returns None when nothing looks like an article body.
+    A selector like `div.col-md-8` can match several containers (header,
+    content…); we take the longest readable text, mirroring how the
+    heuristic picks its winner, so recipes stay valid across layouts.
     """
+    try:
+        parser = HTMLParser(html)
+        best = None
+        for node in parser.css(selector):
+            try:
+                text = extract_text(node.html or "")
+            except Exception:  # noqa: BLE001
+                continue
+            if best is None or len(text) > len(best):
+                best = text
+        return best
+    except Exception:  # noqa: BLE001 — invalid selector syntax
+        return None
+
+
+def selector_for(node) -> str | None:
+    """Stable-ish CSS selector for a selectolax node (for recipes)."""
+    try:
+        attrs = node.attributes or {}
+        if attrs.get("id"):
+            return f"{node.tag}#{attrs['id']}"
+        cls = (attrs.get("class") or "").split()
+        if cls:
+            return f"{node.tag}.{cls[0]}"
+        return node.tag
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _best_body_node(html: str):
+    """Score candidate containers; return (best_node, score)."""
     parser = HTMLParser(html)
     best_node = None
     best_score = 0.0
@@ -95,15 +126,31 @@ def body_text(html: str) -> str | None:
         if score > best_score:
             best_score = score
             best_node = node
-    if best_node is None or best_score < 150:
-        return None
+    return best_node, best_score
+
+
+def best_body(html: str) -> tuple[str | None, str | None]:
+    """Readability-style main-body extraction.
+
+    Returns (selector, text) for the winning container, or (None, None).
+    The selector is what recipe caching stores per host (M6).
+    """
+    node, score = _best_body_node(html)
+    if node is None or score < 150:
+        return None, None
     try:
-        node_html = best_node.html
+        node_html = node.html
     except Exception:  # noqa: BLE001
-        return None
+        return None, None
     if not node_html:
-        return None
-    return extract_text(node_html)
+        return None, None
+    return selector_for(node), extract_text(node_html)
+
+
+def body_text(html: str) -> str | None:
+    """Readability-style main-body text (see best_body)."""
+    _, text = best_body(html)
+    return text
 
 
 def extract_tables(parser: HTMLParser, max_tables: int = 5, max_rows: int = 100) -> list[list[list[str]]]:
@@ -189,8 +236,14 @@ def extract_text(html: str) -> str:
     return cleaned.strip()
 
 
-def extract_html(html: str, url: str = "", status: int = 200) -> ScrapedDoc:
-    """Turn raw HTML + URL into a normalized ScrapedDoc."""
+def extract_html(html: str, url: str = "", status: int = 200, recipe: dict | None = None) -> ScrapedDoc:
+    """Turn raw HTML + URL into a normalized ScrapedDoc.
+
+    `recipe` (M6): a cached per-host extraction recipe dict from the DB
+    (keys: body_selector, title_selector, version, status). When present
+    and 'ok', its selectors are applied first; a selector that no longer
+    matches sets `extra["recipe_broken"]` so the caller can heal it.
+    """
     parser = HTMLParser(html)
     from urllib.parse import urlparse
 
@@ -203,7 +256,30 @@ def extract_html(html: str, url: str = "", status: int = 200) -> ScrapedDoc:
     description = _meta(parser, "og:description", "twitter:description", "description")
     og_type = _meta(parser, "og:type")
 
-    body = body_text(html) if html else None
+    body = None
+    recipe_info: dict | None = None
+    recipe_broken = False
+    if recipe and recipe.get("status") == "ok" and recipe.get("body_selector"):
+        cand = selector_text(html, recipe["body_selector"])
+        if cand and len(cand) >= 150:
+            body = cand
+            recipe_info = {"selector": recipe["body_selector"], "version": recipe.get("version")}
+        else:
+            recipe_broken = True  # cached selector stopped matching
+    if body is None:
+        body = body_text(html) if html else None
+
+    # recipe title selector (falls back to OG/<title> below)
+    if recipe and recipe.get("title_selector") and recipe.get("status") == "ok":
+        tnode = parser.css_first(recipe["title_selector"])
+        if tnode is not None:
+            try:
+                ttext = (tnode.text(strip=True) or "").strip()
+                if ttext:
+                    title = ttext
+            except Exception:  # noqa: BLE001
+                pass
+
     doc = ScrapedDoc(
         url=url,
         host=host or "",
@@ -260,5 +336,10 @@ def extract_html(html: str, url: str = "", status: int = 200) -> ScrapedDoc:
     if tables:
         doc.extra["tables"] = tables
         doc.extra["table_count"] = len(tables)
+
+    if recipe_info:
+        doc.extra["recipe"] = recipe_info
+    if recipe_broken:
+        doc.extra["recipe_broken"] = True
 
     return doc

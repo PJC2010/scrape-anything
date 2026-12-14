@@ -114,6 +114,30 @@ def test_live_reddit_post():
     assert doc.stats.get("subreddit") == "python"
 
 
+def test_live_crawl():
+    """M6 acceptance: a scoped crawl of a multi-page site completes with
+    zero hard failures and streams every page."""
+    from scrape_anything.crawl import crawl
+    from scrape_anything.extract import extract_html
+
+    engine = EscalationEngine(use_browser=False)
+    seen: list[str] = []
+    try:
+        stats = crawl(
+            "https://quotes.toscrape.com/",
+            engine.fetch,
+            lambda h, u, s: extract_html(h, url=u, status=s),
+            on_page=lambda doc, r: seen.append(doc.url),
+            depth=1,
+            max_pages=4,
+        )
+    finally:
+        engine.close()
+    assert stats.ok >= 3
+    assert stats.failed == 0
+    assert len(seen) == stats.ok
+
+
 def test_live_x_post():
     """X/Twitter via the syndication embed API (anonymous). Skips when the
     tweet is gone or the endpoint 404s this IP."""

@@ -49,6 +49,14 @@ CREATE TABLE IF NOT EXISTS docs (
 );
 CREATE INDEX IF NOT EXISTS idx_docs_host ON docs(host);
 CREATE INDEX IF NOT EXISTS idx_cache_fetched ON cache(fetched_at);
+CREATE TABLE IF NOT EXISTS recipes (
+    host          TEXT PRIMARY KEY,
+    body_selector TEXT,
+    title_selector TEXT,
+    version       INTEGER NOT NULL DEFAULT 1,
+    status        TEXT NOT NULL DEFAULT 'ok',  -- ok | broken
+    updated_at    REAL NOT NULL
+);
 """
 
 
@@ -212,6 +220,55 @@ class DB:
             "UPDATE host_memory SET notes = ? WHERE host = ?", (note, host)
         )
         self._conn.commit()
+
+    # -- extraction recipes (M6) ---------------------------------------------
+
+    def recipe_get(self, host: str) -> dict | None:
+        row = self._conn.execute(
+            "SELECT host, body_selector, title_selector, version, status, updated_at "
+            "FROM recipes WHERE host = ?",
+            (host,),
+        ).fetchone()
+        if row is None:
+            return None
+        keys = ("host", "body_selector", "title_selector", "version", "status", "updated_at")
+        return dict(zip(keys, row))
+
+    def recipe_put(
+        self,
+        host: str,
+        body_selector: str | None,
+        title_selector: str | None = None,
+        status: str = "ok",
+    ) -> int:
+        """Insert or replace a recipe; bumps version on replace. Returns version."""
+        row = self._conn.execute(
+            "SELECT version FROM recipes WHERE host = ?", (host,)
+        ).fetchone()
+        version = (row[0] + 1) if row else 1
+        self._conn.execute(
+            "INSERT OR REPLACE INTO recipes "
+            "(host, body_selector, title_selector, version, status, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (host, body_selector, title_selector, version, status, time.time()),
+        )
+        self._conn.commit()
+        return version
+
+    def recipe_mark_broken(self, host: str) -> None:
+        self._conn.execute(
+            "UPDATE recipes SET status = 'broken', updated_at = ? WHERE host = ?",
+            (time.time(), host),
+        )
+        self._conn.commit()
+
+    def recipe_list(self) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT host, body_selector, title_selector, version, status, updated_at "
+            "FROM recipes ORDER BY host"
+        ).fetchall()
+        keys = ("host", "body_selector", "title_selector", "version", "status", "updated_at")
+        return [dict(zip(keys, r)) for r in rows]
 
     def host_get(self, host: str) -> dict | None:
         row = self._conn.execute(
