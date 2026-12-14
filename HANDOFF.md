@@ -1,6 +1,6 @@
 # HANDOFF — scrape-anything
 
-Last updated: M6 done. M1–M6 committed and pushed.
+Last updated: M6 done (`0092c70`). M1–M6 committed and pushed.
 Read this first, then `PLAN.md` for the full roadmap.
 
 ## Starting a new session
@@ -48,7 +48,7 @@ Architecture, milestone breakdown (M1–M7) and design rationale are in
   `Fetcher.get`/`EscalationEngine.fetch` gained a `headers` passthrough
   for API auth; `AdapterContext.post_json` for POST handshakes.
   CLI: `--no-adapter`, `--limit`, `adapters` action, doctor checks yt-dlp.
-- **M6 done**: crawl mode + LLM extraction + recipe auto-healing.
+- **M6 done** (`0092c70`): crawl mode + LLM extraction + recipe auto-healing.
   - `crawl.py`: BFS crawl, depth/max-pages caps, scope host|path|any,
     asset-extension filter, URL normalization/dedup, robots.txt gate
     (per-host cache; failures allow). Injected fetch/extract callables.
