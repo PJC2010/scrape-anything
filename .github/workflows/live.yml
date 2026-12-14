@@ -1,0 +1,26 @@
+name: Live
+
+# Network + browser-tier tests: manual or weekly. These need outbound
+# network, a real Chrome install, and tolerate platform-side flakiness
+# (skips, not failures, when a platform blocks the runner IP).
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install with browser + social extras
+        run: pip install -e ".[dev,browser,social]"
+      - name: Install managed Chrome for Testing
+        run: scrape browser --install
+      - name: Live tests
+        run: python -m pytest -q -m live -rs
