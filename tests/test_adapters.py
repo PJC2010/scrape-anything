@@ -35,7 +35,7 @@ def fixture(name: str):
 
 def test_registry_contains_all_platforms():
     platforms = {a.platform for a in all_adapters()}
-    assert platforms == {"reddit", "youtube", "x", "instagram", "tiktok", "bluesky"}
+    assert platforms == {"reddit", "youtube", "x", "instagram", "tiktok", "bluesky", "facebook_marketplace"}
 
 
 @pytest.mark.parametrize(

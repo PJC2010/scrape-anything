@@ -19,6 +19,7 @@ _ADAPTER_MODULES = (
     ".instagram",
     ".tiktok",
     ".bluesky",
+    ".facebook_marketplace",
 )
 
 
